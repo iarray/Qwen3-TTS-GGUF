@@ -1,0 +1,138 @@
+{
+  "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
+  "model_dir": "model-base",
+  "last_srt_path": "E:/新建文件夹/日本.srt",
+  "start_index": 17,
+  "end_index": 0,
+  "text_lang": "中文",
+  "default_role_name": "男_中年",
+  "strict_duration": false,
+  "max_speed_factor": 2.0,
+  "silence_ms": 0,
+  "gap_mode": "MinGap",
+  "temperature": 0.9,
+  "top_k": 50,
+  "top_p": 1.0,
+  "ref_audios": [
+    {
+      "name": "J女_燕外之意",
+      "audio_path": "D:\\ref_audio\\女_燕外之意.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_中年",
+      "audio_path": "D:\\ref_audio\\男_中年.json",
+      "text": "风穿过林间的低雨，像清泉躺过心间，听着就好像可以吹散所有烦恼。",
+      "language": "中文"
+    },
+    {
+      "name": "男_大老师",
+      "audio_path": "D:\\ref_audio\\男_大老师.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_贾丸",
+      "audio_path": "D:\\ref_audio\\男_贾丸.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "J男_彼得希夫",
+      "audio_path": "D:\\ref_audio\\男_彼得希夫.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_彼得希夫",
+      "audio_path": "D:\\ref_audio\\男_彼得希夫.wav",
+      "text": "小兔子蹦蹦跳跳地来到魔法森林，它竖起长长的耳朵",
+      "language": "中文"
+    },
+    {
+      "name": "J男_中年",
+      "audio_path": "D:\\ref_audio\\男_中年.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "女_燕外之意",
+      "audio_path": "D:\\ref_audio\\女_燕外之意.wav",
+      "text": "你一讲那个大花生里面瘪掉的那个小花生，我立刻就知道那个东西是什么味道。",
+      "language": "中文"
+    },
+    {
+      "name": "女_台湾",
+      "audio_path": "D:\\ref_audio\\女_台湾.wav",
+      "text": "台湾有许多隐藏版的小吃店，他们可能不起眼，但食物却十分美味，下次不妨多留意身边这样的小店吧！",
+      "language": "中文"
+    },
+    {
+      "name": "J男_何必",
+      "audio_path": "D:\\ref_audio\\男_何必.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_施展",
+      "audio_path": "D:\\ref_audio\\男_施展.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_渊博",
+      "audio_path": "D:\\ref_audio\\男_渊博.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "来都来了3",
+      "audio_path": "D:\\ref_audio\\来都来了3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "六神磊磊3",
+      "audio_path": "D:\\ref_audio\\六神磊磊3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "思文3",
+      "audio_path": "D:\\ref_audio\\思文3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "燕外之意3",
+      "audio_path": "D:\\ref_audio\\燕外之意3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "男_六神磊磊",
+      "audio_path": "D:\\ref_audio\\男_六神磊磊.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_萧彻",
+      "audio_path": "D:\\ref_audio\\男_萧彻.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_陶诺",
+      "audio_path": "D:\\ref_audio\\男_陶诺.json",
+      "text": "",
+      "language": "中文"
+    }
+  ],
+  "role_settings": {
+    "默认": {
+      "enabled": true,
+      "name": "男_中年"
+    }
+  }
+}

@@ -1,0 +1,637 @@
+{
+  "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
+  "last_srt_path": "E:\\新建文件夹\\漫长4.srt",
+  "start_index": 0,
+  "end_index": 0,
+  "text_lang": "中文",
+  "default_role_name": "男_中年",
+  "strict_duration": false,
+  "max_speed_factor": 2,
+  "silence_ms": 0,
+  "gap_mode": "MinGap",
+  "temperature": 1,
+  "top_k": 15,
+  "top_p": 0.8,
+  "ref_audios": [
+    {
+      "name": "J女_燕外之意",
+      "audio_path": "D:\\ref_audio\\女_燕外之意.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_中年",
+      "audio_path": "D:\\ref_audio\\男_中年.json",
+      "text": "风穿过林间的低雨，像清泉躺过心间，听着就好像可以吹散所有烦恼。",
+      "language": "中文"
+    },
+    {
+      "name": "男_大老师",
+      "audio_path": "D:\\ref_audio\\男_大老师.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_贾丸",
+      "audio_path": "D:\\ref_audio\\男_贾丸.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "J男_彼得希夫",
+      "audio_path": "D:\\ref_audio\\男_彼得希夫.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_彼得希夫",
+      "audio_path": "D:\\ref_audio\\男_彼得希夫.wav",
+      "text": "小兔子蹦蹦跳跳地来到魔法森林，它竖起长长的耳朵",
+      "language": "中文"
+    },
+    {
+      "name": "J男_中年",
+      "audio_path": "D:\\ref_audio\\男_中年.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "女_燕外之意",
+      "audio_path": "D:\\ref_audio\\女_燕外之意.wav",
+      "text": "你一讲那个大花生里面瘪掉的那个小花生，我立刻就知道那个东西是什么味道。",
+      "language": "中文"
+    },
+    {
+      "name": "女_台湾",
+      "audio_path": "D:\\ref_audio\\女_台湾.wav",
+      "text": "台湾有许多隐藏版的小吃店，他们可能不起眼，但食物却十分美味，下次不妨多留意身边这样的小店吧！",
+      "language": "中文"
+    },
+    {
+      "name": "J男_何必",
+      "audio_path": "D:\\ref_audio\\男_何必.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_施展",
+      "audio_path": "D:\\ref_audio\\男_施展.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_渊博",
+      "audio_path": "D:\\ref_audio\\男_渊博.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "来都来了3",
+      "audio_path": "D:\\ref_audio\\来都来了3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "六神磊磊3",
+      "audio_path": "D:\\ref_audio\\六神磊磊3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "思文3",
+      "audio_path": "D:\\ref_audio\\思文3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "燕外之意3",
+      "audio_path": "D:\\ref_audio\\燕外之意3.wav",
+      "text": "今天的阳光真不错，是一个适合出行的好日子。以上内容由AI生成。",
+      "language": "中文"
+    },
+    {
+      "name": "男_六神磊磊",
+      "audio_path": "D:\\ref_audio\\男_六神磊磊.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_萧彻",
+      "audio_path": "D:\\ref_audio\\男_萧彻.json",
+      "text": "",
+      "language": "中文"
+    },
+    {
+      "name": "男_陶诺",
+      "audio_path": "D:\\ref_audio\\男_陶诺.json",
+      "text": "",
+      "language": "中文"
+    }
+  ],
+  "role_settings": {
+    "Michelle": {
+      "enabled": true,
+      "name": "女_燕外之意"
+    },
+    "Andy": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "默认": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "spk0": {
+      "enabled": true,
+      "name": "男_彼得希夫"
+    },
+    "spk1": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "spk2": {
+      "enabled": true,
+      "name": ""
+    },
+    "spk3": {
+      "enabled": true,
+      "name": ""
+    },
+    "主持人": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "嘉宾": {
+      "enabled": true,
+      "name": "男_贾丸"
+    },
+    "大卫": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "音乐": {
+      "enabled": true,
+      "name": ""
+    },
+    "刘健芝": {
+      "enabled": true,
+      "name": "男_贾丸"
+    },
+    "迈克尔·赫德森": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Alex": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Henrik": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Adam": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Pento": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "主持人Lamb": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Jiang": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "彼得": {
+      "enabled": true,
+      "name": "男_彼得希夫"
+    },
+    "迈克尔": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Hartnett": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "问": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "答": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "奥利弗": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "阿马德": {
+      "enabled": true,
+      "name": "男_施展"
+    },
+    "Hudson": {
+      "enabled": true,
+      "name": ""
+    },
+    "Ed": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Isaac": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "Luke": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "哈德森": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "史蒂夫": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "拉迪卡": {
+      "enabled": true,
+      "name": "女_燕外之意"
+    },
+    "埃德": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "特里·怀斯曼": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "艾萨克": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "艾德·齐顿": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "尼玛": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "理查德": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "妮卡": {
+      "enabled": true,
+      "name": "女_燕外之意"
+    },
+    "赫德森": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "唐恩": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "主持": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "吉姆": {
+      "enabled": true,
+      "name": "男_渊博"
+    },
+    "马丁": {
+      "enabled": true,
+      "name": "男_渊博"
+    },
+    "马克": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Chris": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "Paul": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "嘉宾Eli": {
+      "enabled": true,
+      "name": "男_六神磊磊"
+    },
+    "夏洛特": {
+      "enabled": true,
+      "name": "思文3"
+    },
+    "Christian": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Aaron": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Ezra": {
+      "enabled": true,
+      "name": "男_贾丸"
+    },
+    "Pascal": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Michael": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "沃尔夫": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "主持人Lucian": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "基恩": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "男": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "女": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Brandon": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Edward": {
+      "enabled": true,
+      "name": "男_渊博"
+    },
+    "Stephanie": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "W": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Y": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Tom": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Rod": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "冈拉克": {
+      "enabled": true,
+      "name": "男_六神磊磊"
+    },
+    "芭芭拉": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Radika": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Tangen": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Flo": {
+      "enabled": true,
+      "name": "思文3"
+    },
+    "瑞安·珀金斯": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Polleit": {
+      "enabled": true,
+      "name": "男_施展"
+    },
+    "Gary": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "David": {
+      "enabled": true,
+      "name": "男_施展"
+    },
+    "Peter": {
+      "enabled": true,
+      "name": "男_彼得希夫"
+    },
+    "Ben": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "理查德·沃尔夫": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "迈克尔·哈德森": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "丹尼斯·库辛奇": {
+      "enabled": true,
+      "name": "男_渊博"
+    },
+    "哈维": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "观众": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "主持人Isaac": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "G": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "德泽": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "拉帕维察斯": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "埃里克": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "丹尼尔": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "尼尔": {
+      "enabled": true,
+      "name": "男_贾丸"
+    },
+    "杰弗里": {
+      "enabled": true,
+      "name": "男_六神磊磊"
+    },
+    "拉蒂卡": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "尼古拉斯": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "甲": {
+      "enabled": true,
+      "name": "J男_何必"
+    },
+    "Patrick": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "布兰登": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "马克·桑顿博士": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "同学问": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "哈维答": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "同学追问": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "塔克·卡尔森": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "阿巴斯·阿拉格齐": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Shaina": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Max": {
+      "enabled": true,
+      "name": "男_陶诺"
+    },
+    "Ryan": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Jeremy": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "吉姆·罗杰斯": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "马奥尼": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "克拉拉": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Keen": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "卡蒂教授": {
+      "enabled": true,
+      "name": "男_渊博"
+    },
+    "Nika": {
+      "enabled": true,
+      "name": "来都来了3"
+    },
+    "Sylla": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Shiran": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "（演讲录音）": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Justin": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Howie": {
+      "enabled": true,
+      "name": "男_贾丸"
+    },
+    "罗斯": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "艾米": {
+      "enabled": true,
+      "name": "燕外之意3"
+    },
+    "Volodymyr": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Ala": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "伊恩": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "主持人妮卡": {
+      "enabled": true,
+      "name": "来都来了3"
+    },
+    "Zitron": {
+      "enabled": true,
+      "name": "男_中年"
+    },
+    "Lynn": {
+      "enabled": true,
+      "name": "男_大老师"
+    },
+    "Rick": {
+      "enabled": true,
+      "name": "男_六神磊磊"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+"""dubbing - 字幕配音 GUI 的业务逻辑包（从 GPT-SoVITS-SubtitleDubbing C# 项目移植）"""
