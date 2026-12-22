@@ -35,9 +35,22 @@
 - 文档 `CLAUDE.md` / `readme.md` 里 "Encoder/Decoder: ONNX Runtime (DirectML/Cuda)" 的描述与实际一致，
   但没提"编码器走 CPU"这一层
 
+**ORT 包冲突（已核实，勿再调研）**
+- `onnxruntime-directml` 与 `onnxruntime-gpu` 的 **顶层包目录同名，都是 `onnxruntime`**
+  （本机 `onnxruntime_directml-1.24.4.dist-info/top_level.txt` 内容就是 `onnxruntime`；
+   RECORD 显示它往 `onnxruntime/capi/` 写 `onnxruntime.dll` / `onnxruntime_pybind11_state.pyd`）
+  → **同时装 = 后装覆盖先装的 DLL**，二者不可共存
+- **Vulkan 加速与 ORT 完全无关**：它来自 `inference/bin/ggml-vulkan.dll`（54MB），
+  由 llama.cpp backend registry 运行时动态加载（`llama.dll` 内 grep 不到 `ggml-vulkan.dll` 字符串，非链接依赖）
+  → 换 ORT 包 **不会** 让 ggml-vulkan 失效
+- 本机重装 CUDA 版也无用：无 NVIDIA 卡，`CUDAExecutionProvider` 不会出现
+- 真正的"GPU 挂掉"风险在**设备层**：多运行时并发访问同一块 AMD 卡会触发
+  `GetDeviceRemovedReason`（曾在主进程 + decoder 子进程各开 DML 会话时复现），
+  崩溃表现容易被误读为"Vulkan 不行了"
+
 ## 诊断脚本
 - `53-Profile-Breakdown.py`：全链路插桩归因（`--compare A B` / `--no-mask`）
-- `55-Probe-Decode-Scaling.py`：decode + 首次读 logits 随批大小变化
+- `55-Probe-Decode-Scaling.py`：`decode` + 首次读 logits 随批大小变化
 - `56-Probe-Ctx-Params.py`：context 参数 A/B
 - `57-Probe-Token-Scaling.py`：单次调用内 token 数扫描（判定固定开销 vs 算力）
 - `58-Probe-Predictor-Backend.py`：Vulkan vs CPU 后端对比

@@ -93,7 +93,8 @@ async def voice_clone(
     text: str = Query(..., description="待合成文本"),
     prompt_text: str = Query(..., description="参考音频对应的文字"),
     ref_audio_path: str = Query(..., description="服务器本地参考音频绝对/相对路径"),
-    text_lang: str = Query("chinese", description="语言 Chinese / English / Auto")
+    text_lang: str = Query("chinese", description="语言 Chinese / English / Auto"),
+    temperature: float = 0.65
 ):
     if engine is None:
         return Response(content="模型尚未加载", status_code=503)
@@ -123,7 +124,7 @@ async def voice_clone(
         t_stream = time.perf_counter()
 
         config = TTSConfig(
-            temperature=0.8,
+            temperature=temperature,
             sub_temperature=0.8,
             seed=42,
             sub_seed=45,
