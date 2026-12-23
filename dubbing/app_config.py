@@ -26,6 +26,13 @@ class RoleVoiceSetting:
 
 
 @dataclass
+class CharacterVideoSetting:
+    """视频合成：角色 -> 关联视频（一个或多个视频用 ; 分隔，当前接口存单路径）"""
+    enabled: bool = True
+    video_path: str = ""
+
+
+@dataclass
 class AppConfig:
     ffmpeg_path: str = "ffmpeg"
     model_dir: str = "model-base"  # 引擎模型目录（相对项目根或绝对路径）
@@ -43,8 +50,10 @@ class AppConfig:
     temperature: float = 0.75
     top_k: int = 15
     top_p: float = 0.8
+    autoplay: bool = True  # 自动播放开关（持久化）
     ref_audios: List[RefAudioItem] = field(default_factory=list)
     role_settings: Dict[str, RoleVoiceSetting] = field(default_factory=dict)
+    character_videos: Dict[str, CharacterVideoSetting] = field(default_factory=dict)
 
 
 def load() -> AppConfig:
@@ -67,9 +76,13 @@ def load() -> AppConfig:
             cfg.temperature = float(data.get("temperature", 0.75))
             cfg.top_k = int(data.get("top_k", 15))
             cfg.top_p = float(data.get("top_p", 0.8))
+            cfg.autoplay = bool(data.get("autoplay", True))
             cfg.ref_audios = [RefAudioItem(**r) for r in data.get("ref_audios", [])]
             cfg.role_settings = {
                 k: RoleVoiceSetting(**v) for k, v in data.get("role_settings", {}).items()
+            }
+            cfg.character_videos = {
+                k: CharacterVideoSetting(**v) for k, v in data.get("character_videos", {}).items()
             }
             return cfg
     except Exception:

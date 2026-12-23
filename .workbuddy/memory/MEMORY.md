@@ -110,3 +110,13 @@
   5. **multiprocessing**：入口 `multiprocessing.freeze_support()`；workers/decoder/speaker/recorder 加进 hidden imports（PYZ 已确认）。
   6. spec 模板的 hiddenimports 必须用 `{hidden}` 不用 `{hidden!r}`（后者会把列表变成字符串导致打包失败）。
 - 已验证：exe 真实启动显示窗口、8s 无崩溃、DLL 可加载、workers/dubbing 模块在 PYZ 内。
+
+### 2026-12-23 优化批次：UI 重构 + 视频合成整合 + 多项交互修复
+- **开始序号自动推进**：`_load_srt` / `_dub` / `dub_done` 调 `_auto_set_start_index()`：存在未配音字幕时把开始序号设为第一个未配音字幕行号；全部完成时不改开始序号（保留用户设置）。
+- **声音选择**：角色表单击「参考声音」列弹出 `VoicePicker`（带搜索过滤的 Toplevel，默认选中当前音色），解决原 CellCombo 下拉难点选；单击「启用」列切换启用状态。
+- **模型状态同步**：`_root_after_loop` 每 80ms 调 `_sync_model_state()`（带缓存，只有变化才 configure）；`_dub` 未加载时先把标签设「模型 加载中…」并禁用加载按钮；配音自动加载完成后自动变「已加载」、卸载按钮可用。
+- **字幕生成保存联动**：`_gen_save_srt` / `_gen_save_and_load` 先调 `_gen_subs()`（返回 bool）自动生成再保存。
+- **自动播放**：`player.py` 重写为 `_enabled`/`_shutdown` 语义；`set_enabled(False)` 立即 `stop_playback()`（`sd.stop()` + 清队列），`add_audio` 在禁用时直接丢弃；`_on_autoplay_toggle` 立即生效；`_dub` 始终传 player（内部按 enabled 判断）；`_stop` 也会停止当前播放。
+- **视频合成整合**：新增 `dubbing/video_merger.py`（移植 srt-video-merger：build_segments 同角色连续行合并、filter_segments_by_range、ffmpeg 分段渲染（源短则循环、长则取中段 40% 偏移）、concat 合并）。GUI 新增「视频合成」页签（角色视频映射表 + 选择/清除/目录匹配/添加角色 + 分段合成/合并视频）。配置新增 `character_videos`；记录文件 `record/<name>.vrec`（JSON，与音频 .rec 分开）；分段存 `record/<stem>_video/`，输出 `output/<stem>_merged.mp4`。音频合完成后 `_load_rule_srt_after_merge()` 自动把 `output/<stem>_rule.srt` 加载到视频页签。
+- **UI 重构**：`63-GUI-Dubbing.py` 重写为 4 页签（配音工作台/字幕生成/视频合成/字典维护）+ 底部日志；冷门设置（模型目录/ffmpeg/语言/默认角色/区间/静音/间隔/严格时长/最高提速/自动播放/采样参数/导入记录）收进「设置」子窗口；参考音频管理改为 `RefAudioDialog` 弹窗（可编辑参考文本）。新增 config 字段 `autoplay`、`character_videos`。
+- **Logo**：`make_logo.py` 用 PIL 生成 `assets/logo.png / logo_64.png / logo.ico`（渐变圆角+波形），窗口图标与标题栏 logo 均使用；`build_exe.py` 已加入 `assets` 数据和 `dubbing.video_merger` hidden import。

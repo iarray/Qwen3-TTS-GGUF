@@ -19,6 +19,7 @@ hiddenimports = [
         'dubbing.srt_parser',
         'dubbing.subtitle_generator',
         'dubbing.word_replacement',
+        'dubbing.video_merger',
         'qwen3_tts_gguf',
         'qwen3_tts_gguf.inference',
         'qwen3_tts_gguf.inference.engine',
@@ -73,7 +74,7 @@ binaries += collect_all("soundfile")[1]
 datas.append((r"D:\code\Qwen3-TTS-GGUF\qwen3_tts_gguf\inference\bin", r"qwen3_tts_gguf/inference/bin"))
 
 # 额外数据文件
-# (无额外数据文件)
+datas.append(('D:\\code\\Qwen3-TTS-GGUF\\assets', 'assets'))
 
 a = Analysis(
     [r"D:\code\Qwen3-TTS-GGUF\63-GUI-Dubbing.py"],

@@ -3,21 +3,18 @@ from __future__ import annotations
 
 import queue
 import threading
-import time
-from pathlib import Path
 from typing import Optional
 
 
 class WavQueuePlayer:
-    """后台线程顺序播放 wav 文件队列；支持暂停/恢复/清空"""
+    """后台线程顺序播放 wav 文件队列；支持启用/关闭、清空队列、立即停止当前播放。"""
 
     def __init__(self):
         self._q: "queue.Queue[Optional[str]]" = queue.Queue()
-        # _paused 语义：set = 允许播放（未暂停）；clear = 暂停。
-        # 初始必须 set，否则 worker 的 wait() 会一直阻塞导致无声。
-        self._paused = threading.Event()
-        self._paused.set()
-        self._stopped = threading.Event()
+        # _enabled 语义：set = 允许播放；clear = 不播放（自动播放开关关闭）。
+        self._enabled = threading.Event()
+        self._enabled.set()
+        self._shutdown = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._current: Optional[str] = None
 
@@ -27,23 +24,20 @@ class WavQueuePlayer:
             import soundfile as sf
         except ImportError:
             return
-        while not self._stopped.is_set():
+        while not self._shutdown.is_set():
             try:
                 item = self._q.get(timeout=0.2)
             except queue.Empty:
                 continue
-            if item is None:  # 清空信号
-                continue
-            self._paused.wait()
-            if self._stopped.is_set():
+            if item is None or not self._enabled.is_set():
                 continue
             self._current = item
             try:
                 data, sr = sf.read(item, dtype="float32")
+                if not self._enabled.is_set():
+                    continue
                 # sounddevice 0.5.x 的 OutputStream 没有 get_position()；
-                # 用 blocking=True 让 play() 阻塞到播放结束（内部走 wait()）。
-                # 注意：stop()/dispose() 时无法中断 blocking 播放，但队列停止场景
-                # 下最多等完当前片段，符合"边生成边播"的预期。
+                # blocking=True 会阻塞到播放结束（内部走 wait()），sd.stop() 可中断。
                 sd.play(data, samplerate=sr, blocking=True)
             except Exception:
                 pass
@@ -52,32 +46,50 @@ class WavQueuePlayer:
 
     def start(self) -> None:
         if self._thread is None or not self._thread.is_alive():
-            self._stopped.clear()
+            self._shutdown.clear()
             self._thread = threading.Thread(target=self._worker, daemon=True)
             self._thread.start()
 
+    def set_enabled(self, enabled: bool) -> None:
+        """自动播放开关：关闭时立即停止当前播放并丢弃队列。"""
+        if enabled:
+            self._enabled.set()
+        else:
+            self._enabled.clear()
+            self.stop_playback()
+
     def add_audio(self, path: str) -> None:
+        if not self._enabled.is_set():
+            return
         self.start()
         self._q.put(str(path))
 
     def pause(self) -> None:
-        self._paused.clear()   # 暂停：阻塞 worker
+        self.set_enabled(False)
 
     def resume(self) -> None:
-        self._paused.set()     # 恢复：放行 worker
+        self._enabled.set()
 
     def clear_queue(self) -> None:
-        # 排空队列
         while not self._q.empty():
             try:
                 self._q.get_nowait()
             except queue.Empty:
                 break
 
-    def stop(self) -> None:
-        self._stopped.set()
-        self._paused.set()   # 放行可能阻塞在 wait() 的 worker，让它检查 _stopped 退出
+    def stop_playback(self) -> None:
+        """立即停止当前正在播放的音频并清空队列（可重复调用）。"""
         self.clear_queue()
+        try:
+            import sounddevice as sd
+            sd.stop()
+        except Exception:
+            pass
+
+    def stop(self) -> None:
+        self._shutdown.set()
+        self._enabled.set()  # 放行阻塞中的 worker，让它检查 _shutdown 后退出
+        self.stop_playback()
 
     def dispose(self) -> None:
         self.stop()

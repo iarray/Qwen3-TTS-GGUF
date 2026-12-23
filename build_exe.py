@@ -47,6 +47,10 @@ dict_src = ROOT / "dict.txt"
 # 若希望 exe 首次启动自带一份默认配置，取消下面两行注释：
 # if config_src.exists(): EXTRA_DATA.append((str(config_src), "."))
 # if dict_src.exists(): EXTRA_DATA.append((str(dict_src), "."))
+# 应用 Logo / 图标
+ASSETS_SRC = ROOT / "assets"
+if ASSETS_SRC.exists():
+    EXTRA_DATA.append((str(ASSETS_SRC), "assets"))
 
 # ── 动态导入 / spawn 子进程需要的 hidden imports ───────────────────────────
 HIDDEN_IMPORTS = [
@@ -56,6 +60,7 @@ HIDDEN_IMPORTS = [
     "dubbing.audio_tools", "dubbing.chinese_number", "dubbing.dubbing_service",
     "dubbing.engine_bridge", "dubbing.player", "dubbing.record_service",
     "dubbing.srt_parser", "dubbing.subtitle_generator", "dubbing.word_replacement",
+    "dubbing.video_merger",
     # 引擎推理链
     "qwen3_tts_gguf", "qwen3_tts_gguf.inference",
     "qwen3_tts_gguf.inference.engine", "qwen3_tts_gguf.inference.llama",
@@ -164,37 +169,47 @@ coll = COLLECT(
 )
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="打包 Qwen3-TTS 配音工作台 exe")
+    ap.add_argument("--distpath", default=str(ROOT / "dist"),
+                    help="输出目录（默认 dist；若旧 exe 正在运行可指定 dist_new）")
+    ap.add_argument("--workpath", default=str(BUILD_DIR))
+    args = ap.parse_args(argv)
+    distpath = Path(args.distpath).resolve()
+    workpath = Path(args.workpath).resolve()
+    dist_dir = distpath / APP_NAME
+
     if not BIN_SRC.exists():
         print(f"错误：找不到 bin 目录：{BIN_SRC}")
         return 1
     print(f"生成 spec：{SPEC_FILE}")
     SPEC_FILE.write_text(SPEC_TEMPLATE, encoding="utf-8")
 
-    # 清理旧产物
-    if DIST_DIR.exists():
-        print(f"清理旧产物：{DIST_DIR}")
-        shutil.rmtree(DIST_DIR, ignore_errors=True)
+    # 清理旧产物（如果旧 exe 正在运行会删不掉，可换 --distpath）
+    if dist_dir.exists():
+        print(f"清理旧产物：{dist_dir}")
+        shutil.rmtree(dist_dir, ignore_errors=True)
 
     cmd = [sys.executable, "-m", "PyInstaller", str(SPEC_FILE),
-           "--noconfirm", "--clean", "--distpath", str(ROOT / "dist"),
-           "--workpath", str(BUILD_DIR)]
+           "--noconfirm", "--clean", "--distpath", str(distpath),
+           "--workpath", str(workpath)]
     print("执行打包：" + " ".join(cmd))
     rc = subprocess.call(cmd, cwd=str(ROOT))
     if rc != 0:
         print(f"打包失败，退出码 {rc}")
         return rc
 
-    exe = DIST_DIR / f"{APP_NAME}.exe"
+    exe = dist_dir / f"{APP_NAME}.exe"
     print("\n" + "=" * 60)
     if exe.exists():
         size_mb = exe.stat().st_size / 1024 / 1024
         print(f"打包完成：{exe}")
         print(f"exe 大小：{size_mb:.1f} MB（依赖在 _internal/ 目录）")
         print("\n使用方法：")
-        print(f"  1. 把 model-base 模型目录放到 {DIST_DIR} 下（或任意位置）")
+        print(f"  1. 把 model-base 模型目录放到 {dist_dir} 下（或任意位置）")
         print(f"  2. 双击 {exe.name}")
-        print(f"  3. 在 GUI 的『模型目录』里指向 model-base（默认相对 exe 目录）")
+        print(f"  3. 在 GUI 右上角『设置』里确认模型目录（默认相对 exe 目录的 model-base）")
         print("\n注意：config.json / dict.txt / record / output 会生成在 exe 同目录。")
     else:
         print("打包结束但未找到 exe，请检查上面的日志。")

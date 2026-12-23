@@ -2,7 +2,7 @@
   "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
   "model_dir": "model-base",
   "last_srt_path": "E:/新建文件夹/日本.srt",
-  "start_index": 17,
+  "start_index": 33,
   "end_index": 0,
   "text_lang": "中文",
   "default_role_name": "男_中年",
@@ -13,6 +13,7 @@
   "temperature": 0.9,
   "top_k": 50,
   "top_p": 1.0,
+  "autoplay": true,
   "ref_audios": [
     {
       "name": "J女_燕外之意",
@@ -133,6 +134,20 @@
     "默认": {
       "enabled": true,
       "name": "男_中年"
+    }
+  },
+  "character_videos": {
+    "Nima": {
+      "enabled": true,
+      "video_path": ""
+    },
+    "沃尔夫": {
+      "enabled": true,
+      "video_path": ""
+    },
+    "赫德森": {
+      "enabled": true,
+      "video_path": ""
     }
   }
 }

@@ -58,3 +58,20 @@ def mapping_srt_for(srt_path: str) -> Path:
 
 def rule_srt_for(srt_path: str) -> Path:
     return OUTPUT_DIR / (Path(srt_path).stem + "_rule.srt")
+
+
+# ---------- 视频合成（移植自 srt-video-merger）----------
+
+def video_record_file_for(srt_path: str) -> Path:
+    """.vrec 视频分段记录（与音频 .rec 分开，避免互相覆盖）"""
+    return RECORD_DIR / (Path(srt_path).name + ".vrec")
+
+
+def video_segment_dir_for(srt_path: str) -> Path:
+    """视频分段缓存目录：record/字幕名_video/"""
+    return RECORD_DIR / (Path(srt_path).stem + "_video")
+
+
+def video_output_file_for(srt_path: str) -> Path:
+    """合并后的视频输出：output/字幕名_merged.mp4"""
+    return OUTPUT_DIR / (Path(srt_path).stem + "_merged.mp4")
