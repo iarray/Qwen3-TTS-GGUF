@@ -1,18 +1,30 @@
-"""长文本转多角色字幕生成（移植自 srt-helper 的 SubtitleGeneratorV2.cs）
+"""长文本转多角色字幕生成（移植自 srt-helper 的 SubtitleGeneratorV2.cs，按配音需求调整切分）
 
-功能：
+规则：
   - 按「角色名：」识别对话中的角色，未识别的行继承上一个角色
-  - 按标点智能切分长句，控制每条字幕时长
-  - 输出带 [角色] 前缀的 SRT，可直接喂给本项目的配音流程
+  - 遇到 `，。；？` 就拆成一条字幕；紧跟其后的连续标点（如 `。”`、`？！`、`……`）
+    整体归前一条，不把后面的标点拆到下一行
+  - 超长句不再按字数强制拆（只在标点处断）
+  - 拆出的单条（含标点）字数 <= 合并阈值（默认 4）时与下一条合并（同角色才合，
+    持续合并到超过阈值）；最后一条不足则并入上一条（同角色才并）；阈值设为 0 关闭合并
+  - 输出带 [角色] 前缀的 SRT，时间轴按 每字耗时 * 字数 顺推
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 _ROLE_LINE_RE = re.compile(r"^(.+?)：")
 _LINE_START_NAME_RE = re.compile(r"^([^:：\r\n]+)[:：]")
+
+# 拆条标点：遇到即断句（连续标点串整体归前一条）
+_BREAK_PUNCT = set("，。；？")
+# 可作为“标点串”跟随前一条的字符（含闭合引号/括号/省略号/破折号等）
+_TRAIL_PUNCT = set("，。；？！：、,.;:?!…—–~～-”’\"'」』）)】》〉")
+
+DEFAULT_MERGE_THRESHOLD = 4  # 拆出单条字数（含标点）<= 该阈值则合并；0 关闭合并
+MIN_ITEM_CHARS = DEFAULT_MERGE_THRESHOLD  # 兼容旧名
 
 
 @dataclass
@@ -39,15 +51,13 @@ class GenerateResult:
 
 
 class SubtitleGenerator:
-    def __init__(self, char_duration_sec: float = 0.2, max_suggest_sec: float = 6.0):
+    def __init__(self, char_duration_sec: float = 0.2, max_suggest_sec: float = 6.0,
+                 merge_threshold: int = DEFAULT_MERGE_THRESHOLD):
         self.char_duration_sec = char_duration_sec
+        # 兼容旧调用保留；新规则不再按最长秒数拆条
         self.max_suggest_sec = max_suggest_sec
-
-    @property
-    def _max_chars(self) -> int:
-        return int(self.max_suggest_sec / self.char_duration_sec)
-
-    MAX_CUT_LEN = 50
+        # 短句合并阈值（含标点；<= 该值合并，0 关闭合并）
+        self.merge_threshold = max(0, int(merge_threshold))
 
     def generate(self, full_text: str, role_list: Sequence[str],
                  default_role: Optional[str] = None,
@@ -55,32 +65,34 @@ class SubtitleGenerator:
                  preprocess: bool = True) -> GenerateResult:
         """生成 SRT 字幕文本"""
         if preprocess:
+            # 去掉 Markdown 粗体；引号去掉但保留原标点（问号/感叹号不再降级成句号）
             full_text = (full_text.replace("**", "")
-                         .replace("。”", "。").replace("？”", "。")
-                         .replace("：”", "："))
+                         .replace("。”", "。").replace("？”", "？")
+                         .replace("！”", "！").replace("：”", "："))
 
         dialogs = self._parse_dialog_role(full_text, role_list, default_role)
         if not dialogs:
             return GenerateResult(srt_text="", item_count=0, total_duration=0.0, roles=[])
 
-        items: List[_SubtitleItem] = []
-        current_time = start_offset_sec
+        # 1) 展开为 (角色, 单句) 流；2) 合并过短句
+        seq: List[Tuple[Optional[str], str]] = []
         for dialog in dialogs:
             pure = re.sub(r"\s+", "", dialog.text.strip())
             if not pure:
                 continue
-            for top_block in self._split_by_force_punct(pure):
-                if not top_block:
-                    continue
-                for chunk in self._split_soft_punct_loop(top_block):
-                    if not chunk:
-                        continue
-                    duration = len(chunk) * self.char_duration_sec
-                    items.append(_SubtitleItem(
-                        role=dialog.role, text=chunk,
-                        start_sec=current_time, end_sec=current_time + duration,
-                    ))
-                    current_time += duration
+            for sentence in self._split_sentences(pure):
+                seq.append((dialog.role, sentence))
+        seq = self._merge_short(seq, self.merge_threshold)
+
+        items: List[_SubtitleItem] = []
+        current_time = start_offset_sec
+        for role, text in seq:
+            duration = len(text) * self.char_duration_sec
+            items.append(_SubtitleItem(
+                role=role, text=text,
+                start_sec=current_time, end_sec=current_time + duration,
+            ))
+            current_time += duration
 
         total = current_time - start_offset_sec
         roles = []
@@ -94,59 +106,58 @@ class SubtitleGenerator:
             roles=roles,
         )
 
-    def _split_by_force_punct(self, text: str) -> List[str]:
-        """一级分割：句号、分号必须断开"""
+    # ---------- 切分 ----------
+
+    @staticmethod
+    def _split_sentences(text: str) -> List[str]:
+        """在 `，。；？` 处拆句；紧跟其后的连续标点/闭合引号整体归前一句。"""
         result: List[str] = []
-        sb: List[str] = []
-        for c in text:
-            sb.append(c)
-            if c in ("。", "；"):
-                result.append("".join(sb))
-                sb.clear()
-        if sb:
-            result.append("".join(sb))
+        buf: List[str] = []
+        i, n = 0, len(text)
+        while i < n:
+            ch = text[i]
+            buf.append(ch)
+            i += 1
+            if ch in _BREAK_PUNCT:
+                while i < n and text[i] in _TRAIL_PUNCT:
+                    buf.append(text[i])
+                    i += 1
+                seg = "".join(buf)
+                if seg:
+                    result.append(seg)
+                buf = []
+        tail = "".join(buf)
+        if tail:
+            result.append(tail)
         return result
 
-    def _split_soft_punct_loop(self, block: str) -> List[str]:
-        """二级智能分割：优先在边界内找软标点；找不到就截最长字数，循环继续"""
-        chunks: List[str] = []
-        start = 0
-        total = len(block)
-        soft = ("，", "：", "？")
+    @staticmethod
+    def _merge_short(seq: List[Tuple[Optional[str], str]],
+                     threshold: int = DEFAULT_MERGE_THRESHOLD
+                     ) -> List[Tuple[Optional[str], str]]:
+        """含标点字数 <= threshold 的单条与下一条合并（同角色才合，持续合并到超过阈值）；
+        最后一条不足则并入上一条（同角色才并）；threshold <= 0 关闭合并。"""
+        if threshold <= 0:
+            return [(r, t) for r, t in seq]
+        merged: List[List[Optional[str]]] = []
+        i, n = 0, len(seq)
+        while i < n:
+            role, text = seq[i]
+            while (len(text) <= threshold and i + 1 < n
+                   and seq[i + 1][0] == role):
+                i += 1
+                text += seq[i][1]
+            merged.append([role, text])
+            i += 1
 
-        while start < total:
-            boundary = start + self._max_chars
-            if boundary >= total:
-                chunks.append(block[start:])
-                break
+        if (len(merged) >= 2 and len(merged[-1][1]) <= threshold
+                and merged[-2][0] == merged[-1][0]):
+            merged[-2][1] += merged[-1][1]
+            merged.pop()
 
-            # 从边界往回找最近软标点
-            split_idx = -1
-            for i in range(boundary, start, -1):
-                if block[i] in soft:
-                    split_idx = i
-                    break
+        return [(r, t) for r, t in merged]
 
-            if split_idx > start:
-                chunks.append(block[start:split_idx + 1])
-                start = split_idx + 1
-            else:
-                # 向后找（最多 MAX_CUT_LEN）
-                hard_end = start + self.MAX_CUT_LEN
-                search_limit = min(hard_end, total - 1)
-                forward_idx = -1
-                for i in range(boundary + 1, search_limit + 1):
-                    if block[i] in soft:
-                        forward_idx = i
-                        break
-                if forward_idx > start:
-                    chunks.append(block[start:forward_idx + 1])
-                    start = forward_idx + 1
-                else:
-                    force_cut = min(hard_end, total)
-                    chunks.append(block[start:force_cut])
-                    start = force_cut
-        return chunks
+    # ---------- 角色解析 / SRT 输出 ----------
 
     def _parse_dialog_role(self, text: str, role_list: Sequence[str],
                            default_role: Optional[str]) -> List[_DialogBlock]:
@@ -202,3 +213,25 @@ def extract_line_start_names(text: str) -> List[str]:
         if name and len(name) < 10 and name not in names:
             names.append(name)
     return names
+
+
+def extract_srt_texts(srt_text: str) -> List[str]:
+    """从 SRT 文本中提取每条字幕的文本（去掉 [角色] 前缀），用于多音字检测"""
+    texts: List[str] = []
+    lines = srt_text.splitlines()
+    i, n = 0, len(lines)
+    while i < n:
+        if lines[i].strip().isdigit() and i + 1 < n and "-->" in lines[i + 1]:
+            j = i + 2
+            buf: List[str] = []
+            while j < n and lines[j].strip():
+                buf.append(lines[j].strip())
+                j += 1
+            if buf:
+                raw = "\n".join(buf)
+                m = re.match(r"^\[[^\]]+\]\s*(.*)$", raw, re.S)
+                texts.append((m.group(1) if m else raw).strip())
+            i = j
+        else:
+            i += 1
+    return texts

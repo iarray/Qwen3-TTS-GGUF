@@ -20,11 +20,11 @@ def _rounded_mask(size: int, radius: int) -> Image.Image:
 
 def make_logo(size: int = 256) -> Image.Image:
     S = size * 4  # supersample
-    # 渐变背景（靛蓝 → 青色）
-    grad = Image.new("RGB", (S, S), (79, 70, 229))
+    # 渐变背景（清新薄荷绿 → 湖水青，与 minty-light 皮肤呼应）
+    grad = Image.new("RGB", (S, S), (52, 211, 153))
     px = grad.load()
-    c1 = (79, 70, 229)    # #4f46e5
-    c2 = (6, 182, 212)    # #06b6d4
+    c1 = (52, 211, 153)   # #34d399
+    c2 = (13, 148, 136)   # #0d9488
     for y in range(S):
         for x in range(S):
             t = (x + y) / (2 * S)

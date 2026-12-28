@@ -120,3 +120,17 @@
 - **视频合成整合**：新增 `dubbing/video_merger.py`（移植 srt-video-merger：build_segments 同角色连续行合并、filter_segments_by_range、ffmpeg 分段渲染（源短则循环、长则取中段 40% 偏移）、concat 合并）。GUI 新增「视频合成」页签（角色视频映射表 + 选择/清除/目录匹配/添加角色 + 分段合成/合并视频）。配置新增 `character_videos`；记录文件 `record/<name>.vrec`（JSON，与音频 .rec 分开）；分段存 `record/<stem>_video/`，输出 `output/<stem>_merged.mp4`。音频合完成后 `_load_rule_srt_after_merge()` 自动把 `output/<stem>_rule.srt` 加载到视频页签。
 - **UI 重构**：`63-GUI-Dubbing.py` 重写为 4 页签（配音工作台/字幕生成/视频合成/字典维护）+ 底部日志；冷门设置（模型目录/ffmpeg/语言/默认角色/区间/静音/间隔/严格时长/最高提速/自动播放/采样参数/导入记录）收进「设置」子窗口；参考音频管理改为 `RefAudioDialog` 弹窗（可编辑参考文本）。新增 config 字段 `autoplay`、`character_videos`。
 - **Logo**：`make_logo.py` 用 PIL 生成 `assets/logo.png / logo_64.png / logo.ico`（渐变圆角+波形），窗口图标与标题栏 logo 均使用；`build_exe.py` 已加入 `assets` 数据和 `dubbing.video_merger` hidden import。
+
+### 2026-12-23 晚间修复批次：开始序号/温度重试/字幕编辑/清新皮肤
+- **开始序号尊重手动设置**：`start_var` 加 write trace 与 `_start_index_manual` 标记；用户手动改过之后，`_auto_set_start_index(force=False)` 不再覆盖（配音开始/结束都尊重）；`_load_srt` 换字幕时重置标记并 `force=True` 自动定位到第一个未配音行。
+- **异常字幕按温度 0.6~1.0 重试**：`dubbing_service.run` 每条先用配置温度，失败（异常/空音频/300帧卡死/时长异常）后按 0.6、0.7、0.8、0.9、1.0 每次 +0.1 逐个重试（`engine_bridge.synthesize(max_retries=0)` 关闭内置重试避免嵌套）；全部失败才汇总弹一次 `on_error`，不再 `break` 中断整批，跳过该条继续后续。
+- **字幕条目直接编辑**：`SubtitleEditDialog`（角色 Combobox + 多行文本）+ 双击 `sub_tree` 的「角色」/「文本」列触发；`srt_parser.update_item()` 按原始行结构替换文本行，保留序号/时间轴/编码(BOM)/行尾格式；改后清除该条旧配音记录与分段 wav、刷新角色映射与视频页签。注意 `_read_all_lines` 改用 utf-8-sig 避免 BOM 导致首条解析失败；`update_item` 用 `newline=""` 写回。
+- **清新皮肤**：主题 `cosmo` → `minty-light`，硬编码提示色改薄荷灰绿系；`make_logo.py` 渐变改薄荷绿(#34d399)→湖水青(#0d9488)并重新生成 assets。
+- **打包**：`build_exe.py` 新增 `--no-clean`（跳过 rmtree，避免沙箱批量删除拦截，由 PyInstaller 直接覆盖）。
+
+### 2026-12-23 补充：配音与视频合成状态/停止按钮完全解耦
+- 原 `_set_busy` 同时禁用 `video_action_btns`，且 `_video_segment`/`_video_merge` 复用 `self.cancel_event` 与 `self.busy`，导致配音进行中无法点分段合成、甚至互相覆盖取消事件。
+- 改为：`self.video_busy` + `self.video_cancel_event` 独立；`_set_busy` 只管配音/音频合成按钮，`_set_video_busy` 只管视频按钮；视频页签新增独立「■ 停止视频」按钮（`_video_stop` 设视频取消事件 + `video_merger.cancel_active()` 终止当前 ffmpeg 子进程）。
+- `vprogress` 只更新 `video_status_var`，不覆盖配音进度条与状态栏；`_on_close` 同时取消视频并终止 ffmpeg。
+- `video_merger._run_tool` 改为 Popen + 模块级 `_active_proc`，新增 `cancel_active()` 即时终止 ffmpeg/ffprobe。
+- 打包到 `dist_v4/Qwen3-TTS-Dubbing/Qwen3-TTS-Dubbing.exe`（避开旧目录批量删除拦截）。

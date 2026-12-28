@@ -21,6 +21,13 @@ BASE_DIR = _base_dir()
 
 CONFIG_FILE = BASE_DIR / "config.json"
 DICT_FILE = BASE_DIR / "dict.txt"
+SENSITIVE_FILE = BASE_DIR / "sensitive_words.txt"
+# 多音字消歧模型目录（g2pW ONNX；随 exe 分发在 exe 同目录 models/g2pw）
+POLYPHONE_DIR = BASE_DIR / "models" / "g2pw"
+# 多音字白名单：每行一个词或单字，句中出现该片段时完全不参与自动替换
+POLYPHONE_WHITELIST_FILE = BASE_DIR / "polyphone_whitelist.txt"
+# 韵律模型目录（ERNIE 韵律边界模型 rhy.int8.onnx + vocab.txt；缺文件时回退规则版）
+PROSODY_DIR = BASE_DIR / "models" / "prosody"
 RECORD_DIR = BASE_DIR / "record"
 OUTPUT_DIR = BASE_DIR / "output"
 

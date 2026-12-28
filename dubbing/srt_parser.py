@@ -58,7 +58,7 @@ def _parse_time(s: str) -> float:
 def _read_all_lines(path: str) -> List[str]:
     p = Path(path)
     try:
-        return p.read_text(encoding="utf-8").splitlines()
+        return p.read_text(encoding="utf-8-sig").splitlines()
     except UnicodeDecodeError:
         return p.read_text(encoding="gbk").splitlines()
 
@@ -119,3 +119,45 @@ def get_roles(items: List[SubtitleItem]) -> List[str]:
         if it.role not in seen:
             seen.append(it.role)
     return seen
+
+
+def update_item(path: str, index: int, role: str, text: str) -> bool:
+    """按原始行结构修改指定字幕条目的角色与文本，写回源文件。
+
+    只替换该条目的文本行区间，序号行、时间轴行、编码（含 BOM）、行尾格式
+    以及其它条目全部原样保留，避免破坏用户字幕里特殊的时间格式。
+    """
+    p = Path(path)
+    raw = p.read_bytes()
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    enc = "utf-8-sig" if has_bom else "utf-8"
+    try:
+        content = raw.decode(enc)
+    except UnicodeDecodeError:
+        try:
+            enc = "gbk"
+            content = raw.decode(enc)
+        except UnicodeDecodeError:
+            return False
+
+    lines = content.splitlines(keepends=True)
+    n = len(lines)
+    i = 0
+    while i < n:
+        s = lines[i].strip()
+        if _INDEX_RE.match(s) and int(s) == index:
+            j = i + 1
+            if j >= n or not _TIME_RE.match(lines[j].strip()):
+                i += 1
+                continue
+            k = j + 1
+            while k < n and lines[k].strip():
+                k += 1
+            eol = "\r\n" if "\r\n" in lines[i] else "\n"
+            prefix = f"[{role.strip() or '默认'}]" if role and role.strip() else ""
+            body = prefix + (text or "").replace("\r\n", "\n")
+            lines[j + 1:k] = [ln + eol for ln in body.split("\n")]
+            p.write_text("".join(lines), encoding=enc, newline="")
+            return True
+        i += 1
+    return False

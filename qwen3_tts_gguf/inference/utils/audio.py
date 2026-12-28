@@ -113,7 +113,8 @@ def load_audio_ffmpeg(audio_path, sample_rate=24000, start_second=None, duration
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        bufsize=0
+        bufsize=0,
+        creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0,
     )
 
     raw_bytes, stderr = process.communicate()

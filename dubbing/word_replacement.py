@@ -11,6 +11,10 @@ class WordReplacement:
     def __init__(self, dictionary: Dict[str, str] | None = None):
         self._dict: Dict[str, str] = dictionary or {}
 
+    def keys(self):
+        """当前手动词典的原词列表（供多音字替换判断优先级）"""
+        return list(self._dict.keys())
+
     def replace(self, text: str) -> str:
         ret = text
         for k, v in self._dict.items():

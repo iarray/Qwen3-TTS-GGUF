@@ -159,12 +159,32 @@ def _ffprobe_for(ffmpeg_path: str) -> str:
     return str(sib) if sib.exists() else "ffprobe"
 
 
+_active_proc = None
+
+
+def cancel_active() -> None:
+    """立即终止当前视频合成正在执行的 ffmpeg/ffprobe 子进程。"""
+    global _active_proc
+    p = _active_proc
+    if p is not None and p.poll() is None:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
 def _run_tool(exe: str, args: List[str]) -> Tuple[int, str, str]:
-    proc = subprocess.run([exe, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          creationflags=_no_window())
+    global _active_proc
+    proc = subprocess.Popen([exe, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            creationflags=_no_window())
+    _active_proc = proc
+    try:
+        out, err = proc.communicate()
+    finally:
+        _active_proc = None
     return (proc.returncode,
-            proc.stdout.decode("utf-8", errors="replace"),
-            proc.stderr.decode("utf-8", errors="replace"))
+            out.decode("utf-8", errors="replace"),
+            err.decode("utf-8", errors="replace"))
 
 
 def probe_duration(ffmpeg_path: str, media: str) -> Optional[float]:

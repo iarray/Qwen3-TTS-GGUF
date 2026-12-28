@@ -72,4 +72,7 @@ Qwen3-TTS-main/.github/
 record/
 build/
 dist/
+dist1/
+output/
+models/
 dist_new/

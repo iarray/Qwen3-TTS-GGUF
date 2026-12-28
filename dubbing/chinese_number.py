@@ -180,9 +180,7 @@ def process_text(text: str) -> str:
 
     # 注意：_repl 里引用的 text 是替换前的原文，与 C# 版行为一致
     result = _SINGLE_NUM_RE.sub(_repl, text)
-    result = result.replace("，", ". ")
-
-    end_char = result[-1] if len(result) > 1 else " "
-    if end_char in ("，", "。", "；", "：", "？", "、", ",", "?"):
-        return result[:-1]
+    # 标点原样保留送入 TTS：逗号/句号等由模型按标点自然停顿，
+    # 不再把逗号改写成 ". "（会把每个逗号当成句号强行截断），
+    # 也不再删掉句末标点（句末标点是收尾停顿信号）。
     return result

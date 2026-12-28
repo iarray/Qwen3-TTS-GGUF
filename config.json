@@ -1,9 +1,10 @@
 {
   "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
   "model_dir": "model-base",
-  "last_srt_path": "E:/新建文件夹/日本.srt",
-  "start_index": 33,
-  "end_index": 0,
+  "polyphone_dir": "D:/code/Qwen3-TTS-GGUF/models/g2pw",
+  "last_srt_path": "E:/新建文件夹/大美国1.srt",
+  "start_index": 1,
+  "end_index": 10,
   "text_lang": "中文",
   "default_role_name": "男_中年",
   "strict_duration": false,
@@ -14,6 +15,30 @@
   "top_k": 50,
   "top_p": 1.0,
   "autoplay": true,
+  "merge_threshold": 4,
+  "prosody_enabled": true,
+  "prosody_backend": "spanpsp",
+  "prosody_dir": "D:/code/Qwen3-TTS-GGUF/models/prosody",
+  "prosody_actions": [
+    "none",
+    "none",
+    "punct",
+    "punct"
+  ],
+  "prosody_puncts": [
+    "",
+    "",
+    "，",
+    "。"
+  ],
+  "prosody_pause_ms": [
+    0,
+    0,
+    5,
+    10
+  ],
+  "mixed_lang_enabled": false,
+  "mixed_lang_min_letters": 3,
   "ref_audios": [
     {
       "name": "J女_燕外之意",
@@ -128,6 +153,12 @@
       "audio_path": "D:\\ref_audio\\男_陶诺.json",
       "text": "",
       "language": "中文"
+    },
+    {
+      "name": "男_六神磊磊1",
+      "audio_path": "D:/ref_audio/男_六神磊磊.wav",
+      "text": "打开《河山》这本书，我读着读着，你情不自禁就想到金庸小说《天龙八部》里的许多人物和情节。拿到这个书啊。",
+      "language": "中文"
     }
   ],
   "role_settings": {
@@ -137,15 +168,7 @@
     }
   },
   "character_videos": {
-    "Nima": {
-      "enabled": true,
-      "video_path": ""
-    },
-    "沃尔夫": {
-      "enabled": true,
-      "video_path": ""
-    },
-    "赫德森": {
+    "默认": {
       "enabled": true,
       "video_path": ""
     }

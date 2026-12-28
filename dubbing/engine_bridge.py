@@ -7,12 +7,21 @@
 """
 from __future__ import annotations
 
+import atexit
+import hashlib
+import json
 import logging
+import math
 import os
+import shutil
+import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
+
+from . import app_paths
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +39,228 @@ _VOICE_CACHE_MAX = 16
 _engine = None
 _engine_lock = threading.Lock()
 _engine_model_dir: Optional[str] = None  # 当前引擎使用的模型目录，切换时自动重建
+
+# ── 参考音频规范化（修复「超长/高采样率参考音频」合成崩溃）────────────────
+# 实测：44.1k 立体声参考音频首次重采样约 18 秒；超过 8 秒的参考音频（如
+# 9.47 秒 = 119 个 codec 帧）会超过引擎上下文长度，在合成时触发 ntdll 堆
+# 损坏崩溃（0xc0000374，退出码 127）；8 秒及以内正常、6 秒稳定。
+# 首次使用某参考音频时规范化为 24k 单声道并限制在前 8 秒，缓存到
+# record/voice_cache；已经是 24k 单声道且不超长的文件直接使用，不做复制。
+_REF_TARGET_SR = 24000
+_REF_MAX_SECONDS = 8.0
+_VOICE_CACHE_DIR = app_paths.RECORD_DIR / "voice_cache"
+
+# 解码子进程记录（崩溃残留清理）
+_WORKERS_FILE = app_paths.RECORD_DIR / "decoder_workers.json"
+_SELF_IMAGE_NAMES = {"python.exe", "pythonw.exe",
+                     os.path.basename(sys.executable).lower()}
+_workers_atexit_registered = False
+
+
+def _process_image(pid: int) -> str:
+    """返回进程可执行文件的完整路径；进程不存在/无权限返回空串（仅 Windows）"""
+    if os.name != "nt" or pid <= 0:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buf))
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return ""
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
+def _terminate_pid(pid: int) -> bool:
+    """强制终止进程（仅 Windows）"""
+    if os.name != "nt" or pid <= 0:
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
+        if not h:
+            return False
+        try:
+            return bool(k32.TerminateProcess(h, 1))
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return False
+
+
+def _is_self_process(image_path: str) -> bool:
+    if not image_path:
+        return False
+    return os.path.basename(image_path).lower() in _SELF_IMAGE_NAMES
+
+
+def cleanup_stale_workers() -> int:
+    """清理上次崩溃残留的解码/播放子进程，返回清理数量。
+
+    只有记录的「主进程已不存在」时才清理，避免误杀另一个正在运行的实例；
+    正常退出时会删掉记录文件。
+    """
+    try:
+        data = json.loads(_WORKERS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    try:
+        main_pid = int(data.get("main") or 0)
+        workers = [int(x) for x in (data.get("workers") or [])]
+    except Exception:
+        return 0
+    if main_pid and _is_self_process(_process_image(main_pid)):
+        return 0  # 主进程还活着：不是崩溃残留
+    killed = 0
+    my_pid = os.getpid()
+    for pid in workers:
+        if pid == my_pid:
+            continue
+        if not _is_self_process(_process_image(pid)):
+            continue
+        if _terminate_pid(pid):
+            killed += 1
+    try:
+        _WORKERS_FILE.unlink()
+    except Exception:
+        pass
+    if killed:
+        logger.warning(f"[Bridge] 已清理上次崩溃残留的解码子进程 {killed} 个")
+    return killed
+
+
+def _clear_workers_file() -> None:
+    try:
+        _WORKERS_FILE.unlink()
+    except Exception:
+        pass
+
+
+def _record_workers() -> None:
+    """记录当前引擎的解码/播放子进程 PID，供崩溃后下次启动清理"""
+    global _workers_atexit_registered
+    try:
+        dec = getattr(_engine, "decoder", None)
+        pids = []
+        for attr in ("decoder_proc", "play_proc"):
+            pid = getattr(getattr(dec, attr, None), "pid", None)
+            if pid:
+                pids.append(int(pid))
+        if not pids:
+            return
+        _WORKERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _WORKERS_FILE.write_text(
+            json.dumps({"main": os.getpid(), "workers": pids}), encoding="utf-8")
+        if not _workers_atexit_registered:
+            atexit.register(_clear_workers_file)
+            _workers_atexit_registered = True
+    except Exception as e:
+        logger.warning(f"[Bridge] 记录解码子进程失败：{e}")
+
+
+def _ffmpeg_normalize(src: Path, dst: Path) -> bool:
+    """用 ffmpeg 把任意格式参考音频转为 24k 单声道、最多 8 秒的 wav"""
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return False
+    try:
+        r = subprocess.run(
+            [ff, "-y", "-v", "error", "-i", str(src),
+             "-t", f"{_REF_MAX_SECONDS:.3f}", "-ac", "1", "-ar", str(_REF_TARGET_SR),
+             str(dst)],
+            capture_output=True, timeout=180,
+            creationflags=subprocess.CREATE_NO_WINDOW
+            if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
+        return r.returncode == 0 and dst.exists() and dst.stat().st_size > 44
+    except Exception as e:
+        logger.warning(f"[Bridge] ffmpeg 规范化参考音频失败：{e}")
+        return False
+
+
+def _normalize_ref_audio(path: str,
+                         on_log: Optional[Callable[[str], None]] = None) -> str:
+    """规范化参考音频为 24k 单声道、最多 8 秒，返回实际使用路径。
+
+    - 已是 24k 单声道且 <= 8s：直接返回原路径（不复制、不缓存）
+    - 否则写入 record/voice_cache 缓存并返回缓存路径，同时通过 on_log 提示
+      （截断时提醒同步修改参考文本）
+    - 读取失败：回退原路径（保持旧行为）
+    """
+    p = Path(path)
+    if not p.exists():
+        return path
+    try:
+        import soundfile as sf
+        info = None
+        dur = 0.0
+        try:
+            info = sf.info(str(p))
+            dur = info.frames / float(info.samplerate) if info.samplerate else 0.0
+            if (info.samplerate == _REF_TARGET_SR and info.channels == 1
+                    and dur <= _REF_MAX_SECONDS + 1e-6):
+                return path
+        except Exception:
+            info = None
+
+        st = p.stat()
+        key = hashlib.md5(str(p.resolve()).encode("utf-8")).hexdigest()[:12]
+        cache = _VOICE_CACHE_DIR / f"{key}_{st.st_mtime_ns}_{st.st_size}.wav"
+        if not cache.exists():
+            _VOICE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_name(cache.name + ".tmp.wav")
+            ok = False
+            if info is not None:
+                try:
+                    x, sr = sf.read(str(p), dtype="float32", always_2d=True)
+                    mono = x.mean(axis=1) if x.shape[1] > 1 else x[:, 0]
+                    if sr != _REF_TARGET_SR and sr > 0:
+                        from scipy.signal import resample_poly
+                        g = math.gcd(int(sr), _REF_TARGET_SR)
+                        mono = resample_poly(
+                            mono, _REF_TARGET_SR // g, int(sr) // g).astype("float32")
+                    max_frames = int(_REF_MAX_SECONDS * _REF_TARGET_SR)
+                    if len(mono) > max_frames:
+                        mono = mono[:max_frames]
+                    sf.write(str(tmp), mono, _REF_TARGET_SR, subtype="PCM_16")
+                    ok = tmp.exists()
+                except Exception as e:
+                    logger.warning(f"[Bridge] soundfile 规范化失败：{e}")
+            if not ok:
+                ok = _ffmpeg_normalize(p, tmp)
+            if not ok:
+                return path
+            try:
+                tmp.replace(cache)
+            except Exception:
+                return str(tmp)
+
+        notes = []
+        if info is None:
+            notes.append(f"已转为 {_REF_TARGET_SR // 1000}k 单声道并限制在前 "
+                         f"{_REF_MAX_SECONDS:.0f} 秒")
+        else:
+            if info.samplerate != _REF_TARGET_SR or info.channels != 1:
+                notes.append(f"已由 {info.samplerate}Hz/{info.channels} 声道转为 "
+                             f"{_REF_TARGET_SR // 1000}k 单声道")
+            if dur > _REF_MAX_SECONDS + 1e-6:
+                notes.append(f"原长 {dur:.2f}s 超过 {_REF_MAX_SECONDS:.0f}s 安全上限，"
+                             f"已截取前 {_REF_MAX_SECONDS:.0f} 秒，请同步修改参考文本为对应内容")
+        if notes and on_log:
+            on_log(f"参考音频「{p.name}」{'；'.join(notes)}（已缓存）")
+        return str(cache)
+    except Exception as e:
+        logger.warning(f"[Bridge] 参考音频规范化失败，回退原文件：{e}")
+        return path
 
 
 def get_engine(model_dir: Optional[str] = None,
@@ -57,19 +288,26 @@ def get_engine(model_dir: Optional[str] = None,
             _VOICE_CACHE.clear()
             _engine_model_dir = None
         if _engine is None or not _engine.ready:
+            # 上次崩溃可能留下占显存的解码子进程，加载新引擎前先清理
+            cleanup_stale_workers()
             from qwen3_tts_gguf.inference.engine import TTSEngine
             logger.info(f"[Bridge] 加载引擎: model_dir={model_dir}, onnx={onnx_provider}")
+            # 进程内解码（官方 GUI 同款 subprocess_decoder=False）：
+            # 子进程解码在 Windows 上由 multiprocessing spawn 拉起 worker，
+            # 无控制台的 GUI 进程 spawn 时会不断弹出黑色命令行窗口；改为主进程
+            # 内 LocalDecoder 后既无窗口闪烁，也少了 IPC 开销和残留解码子进程。
             _engine = TTSEngine(
                 model_dir=model_dir,
                 onnx_provider=onnx_provider,
                 llm_use_gpu=True,
                 verbose=False,
-                subprocess_decoder=True,
+                subprocess_decoder=False,
                 predictor_use_gpu=predictor_use_gpu,
             )
             if not _engine:
                 raise RuntimeError("引擎加载失败，请检查模型目录")
             _engine_model_dir = model_dir
+            _record_workers()
         return _engine
 
 
@@ -90,17 +328,20 @@ def shutdown_engine() -> None:
             _engine = None
         _engine_model_dir = None
         _VOICE_CACHE.clear()
+    _clear_workers_file()
 
 
-def get_voice(ref_audio_path: str, prompt_text: str):
+def get_voice(ref_audio_path: str, prompt_text: str,
+              on_log: Optional[Callable[[str], None]] = None):
     """取出（或首次构建）音色锚点，带进程内缓存。
     构建音色锚点包含 CodecEncoder/SpeakerEncoder 编码 + 一次预解码，约 430ms/次，
-    缓存命中时几乎零成本。"""
+    缓存命中时几乎零成本。首次使用时会先把参考音频规范化为 24k 单声道、<=8 秒。"""
+    use_path = _normalize_ref_audio(ref_audio_path, on_log=on_log)
     try:
-        mtime = os.path.getmtime(ref_audio_path)
+        mtime = os.path.getmtime(use_path)
     except OSError:
         return None
-    key = (os.path.abspath(ref_audio_path), mtime, prompt_text or "")
+    key = (os.path.abspath(use_path), mtime, prompt_text or "")
 
     hit = _VOICE_CACHE.get(key)
     if hit is not None:
@@ -112,7 +353,7 @@ def get_voice(ref_audio_path: str, prompt_text: str):
     if tmp is None:
         return None
     try:
-        res = tmp.set_voice(ref_audio_path, prompt_text)
+        res = tmp.set_voice(use_path, prompt_text)
     finally:
         tmp.shutdown()
     if not res:
@@ -164,7 +405,7 @@ def synthesize(text: str,
             on_log(msg)
         logger.info(f"[Bridge] {msg}")
 
-    voice = get_voice(ref_audio_path, prompt_text)
+    voice = get_voice(ref_audio_path, prompt_text, on_log=_log)
     if voice is None:
         logger.error(f"[Bridge] 音色构建失败: {ref_audio_path}")
         return None
@@ -212,7 +453,8 @@ def synthesize(text: str,
 
     # 重试耗尽：如果最后一次仍然卡死，返回 None 让调用方跳过该条并记日志
     if last_result is not None and _frames_of(last_result) >= _MAX_FRAMES:
-        _log(f"已重试 {max_retries} 次仍卡死，本条跳过。建议：微调温度或换参考音频/补参考文本")
+        if max_retries > 0:
+            _log(f"已重试 {max_retries} 次仍卡死，本条跳过。建议：微调温度或换参考音频/补参考文本")
         return None
     return last_result
 

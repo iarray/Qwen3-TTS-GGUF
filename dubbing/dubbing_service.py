@@ -5,11 +5,13 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
-from . import app_paths, audio_tools, engine_bridge, record_service
+from . import app_paths, audio_tools, engine_bridge, prosody, record_service
 from .app_config import AppConfig
 from .chinese_number import process_text
+from .polyphone import SentenceCorrection
+from .prosody import build_tts_pieces, describe_plan
 from .srt_parser import SubtitleItem
 from .word_replacement import WordReplacement
 
@@ -31,6 +33,69 @@ class DubbingService:
         self.on_progress: Optional[Callable[[DubProgress], None]] = None
         self.on_error: Optional[Callable[[DubProgress], None]] = None
 
+    def _synthesize_pieces(self, pieces, ref, cfg: AppConfig, temp: float,
+                           base_language: str, cancel_event=None,
+                           item_index: int = 0):
+        """按合成计划逐段合成并拼接（段间插入配置的静音）。
+
+        - 英文片段（language=english）失败时自动回退 base_language 重试一次；
+        - 任一片段失败返回 None（由外层按温度序列重试整条）；
+        - 只有一段时直接返回原始 TTSResult，不经拼接。
+        返回 (result, 音频时长秒) 或 None。
+        """
+        import numpy as np
+        from types import SimpleNamespace
+
+        results = []
+        sample_rate = 24000
+        for pi, piece in enumerate(pieces):
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError("配音已停止")
+            langs = [piece.language]
+            if piece.language != base_language:
+                langs.append(base_language)  # 英文片段失败回退主语言
+            r = None
+            used_lang = piece.language
+            for li, lang in enumerate(langs):
+                if li > 0:
+                    self._log(f"第 {item_index} 条片段 {pi + 1}/{len(pieces)} 以 "
+                              f"{piece.language} 模式失败，回退 {base_language} 模式重试：{piece.text}")
+                r = engine_bridge.synthesize(
+                    text=piece.text,
+                    ref_audio_path=ref.audio_path,
+                    prompt_text=ref.text or "",
+                    language=lang,
+                    temperature=temp,
+                    top_k=cfg.top_k,
+                    top_p=cfg.top_p,
+                    max_retries=0,  # 关掉 bridge 内置重试，由本层统一按温度序列尝试
+                    on_log=self._log,
+                )
+                if r is not None and r.audio is not None and len(r.audio) > 0:
+                    used_lang = lang
+                    break
+                r = None
+            if r is None:
+                self._log(f"第 {item_index} 条片段 {pi + 1}/{len(pieces)}（{used_lang}）"
+                          f"合成失败：{piece.text}")
+                return None
+            results.append((r, piece.pause_after_ms))
+            sample_rate = int(getattr(r, "sample_rate", sample_rate) or sample_rate)
+
+        if len(results) == 1:
+            r = results[0][0]
+            return r, len(r.audio) / r.sample_rate
+
+        parts = []
+        for k, (r, pause_ms) in enumerate(results):
+            parts.append(np.asarray(r.audio, dtype=np.float32).reshape(-1))
+            if k < len(results) - 1 and pause_ms > 0:
+                sr = int(getattr(r, "sample_rate", sample_rate) or sample_rate)
+                parts.append(np.zeros(int(sr * pause_ms / 1000.0), dtype=np.float32))
+        audio = np.concatenate(parts)
+        merged = SimpleNamespace(audio=audio, sample_rate=sample_rate)
+        return merged, len(audio) / sample_rate
+
     def _log(self, msg: str) -> None:
         if self.on_log:
             self.on_log(msg)
@@ -42,7 +107,8 @@ class DubbingService:
             player=None,
             cancel_event: Optional[threading.Event] = None,
             model_dir: str = "model-base",
-            onnx_provider: str = "DML") -> None:
+            onnx_provider: str = "DML",
+            polyphone_results: Optional[Dict[int, SentenceCorrection]] = None) -> None:
         app_paths.ensure_dirs()
         seg_dir = app_paths.segment_dir_for(srt_path)
         seg_dir.mkdir(parents=True, exist_ok=True)
@@ -51,6 +117,7 @@ class DubbingService:
         if not ordered:
             self._log("字幕为空。")
             return
+
         start = cfg.start_index if cfg.start_index > 0 else ordered[0].index
         end = cfg.end_index if cfg.end_index > 0 else ordered[-1].index
         rng = [x for x in ordered if start <= x.index <= end]
@@ -62,6 +129,11 @@ class DubbingService:
         language = _map_lang(cfg.text_lang)
 
         self._log(f"开始配音：区间 {start}-{end}，共 {len(rng)} 条，本地引擎直调（{model_dir}）")
+        try:
+            _pkind, _plabel = prosody.backend_status(cfg)
+            self._log(f"[韵律断句] 当前后端：{_plabel}")
+        except Exception as e:
+            self._log(f"[韵律断句] 后端检测失败：{e}")
 
         # 预加载引擎（阻塞一次，之后复用）
         try:
@@ -70,9 +142,15 @@ class DubbingService:
             self._log(f"❌ 引擎加载失败：{e}")
             return
 
+        # 多音字替换由界面上的「多音字替换」按钮单独触发，结果通过
+        # polyphone_results 传入（{字幕序号: SentenceCorrection}）；未传或某条
+        # 没有结果时，该条只套手动词典。
+        poly_map: Dict[int, SentenceCorrection] = dict(polyphone_results or {})
+
         done = 0
         cum_elapsed = 0.0   # 累计推理耗时（秒，不含引擎加载）
         cum_audio = 0.0     # 累计生成音频时长（秒）
+        failed_items: List[int] = []
         for item in rng:
             if cancel_event and cancel_event.is_set():
                 raise InterruptedError("配音已停止")
@@ -92,26 +170,77 @@ class DubbingService:
                     self._log(f"第 {item.index} 条：角色『{item.role}』未配置有效声音（参考音频缺失），跳过。")
                     continue
 
-                txt = replacement.replace(item.text)
+                res = poly_map.get(item.index)
+                if res is not None:
+                    # 手动词典 + 多音字纠正后的文本（字幕原文不变）
+                    txt = res.corrected
+                else:
+                    txt = replacement.replace(item.text)
+                # 韵律断句（#1~#4）+ 中英混读：先在原文上分段，再对中文片段做数字/符号
+                # 规范化（英文片段保留原数字，交给 english 模式读 fifteen 等）
+                pieces = build_tts_pieces(txt, language, cfg)
+                for p in pieces:
+                    if p.language != "english":
+                        p.text = process_text(p.text)
+                pieces = [p for p in pieces if p.text.strip()]
+                if not pieces:
+                    self._log(f"第 {item.index} 条文本为空，跳过。")
+                    continue
                 fix_text = process_text(txt)
-                self._log(f"第 {item.index} 条：请求 TTS（角色『{item.role}』→ {ref.name}） 说：{fix_text}")
+                # 实际送 TTS 的文本（韵律断句插入的标点/分段、中英混读、数字规范化都体现在这里）
+                self._log(f"第 {item.index} 条：请求 TTS（角色『{item.role}』→ {ref.name}） 说："
+                          f"{describe_plan(pieces)}")
 
-                t0 = time.perf_counter()
-                result = engine_bridge.synthesize(
-                    text=fix_text,
-                    ref_audio_path=ref.audio_path,
-                    prompt_text=ref.text or "",
-                    language=language,
-                    temperature=cfg.temperature,
-                    top_k=cfg.top_k,
-                    top_p=cfg.top_p,
-                    on_log=self._log,  # 卡死重试日志
-                )
-                if result is None or result.audio is None or len(result.audio) == 0:
-                    raise RuntimeError("TTS 返回空音频")
-                cum_elapsed += time.perf_counter() - t0
-                cum_audio += len(result.audio) / result.sample_rate
+                # 温度重试序列：先用配置温度，异常时按 0.6~1.0 每次 +0.1 逐个尝试
+                temps = [cfg.temperature] + [
+                    t for t in (0.6, 0.7, 0.8, 0.9, 1.0)
+                    if abs(t - cfg.temperature) > 1e-6
+                ]
+                result = None
+                raw_dur = 0.0
+                last_err = ""
+                for ti, temp in enumerate(temps):
+                    if cancel_event and cancel_event.is_set():
+                        raise InterruptedError("配音已停止")
+                    t0 = time.perf_counter()
+                    try:
+                        built = self._synthesize_pieces(
+                            pieces, ref, cfg, temp, language,
+                            cancel_event=cancel_event, item_index=item.index)
+                    except InterruptedError:
+                        raise
+                    except Exception as ex:
+                        cum_elapsed += time.perf_counter() - t0
+                        last_err = str(ex)
+                        self._log(f"第 {item.index} 条温度 {temp:.1f} 异常：{last_err}，换温度重试…")
+                        continue
+                    cum_elapsed += time.perf_counter() - t0
+                    if built is None:
+                        last_err = "TTS 返回空音频或片段合成失败（可能触发无限生成卡死）"
+                        self._log(f"第 {item.index} 条温度 {temp:.1f} 失败：{last_err}，换温度重试…")
+                        continue
+                    r, dur_raw = built
+                    abnormal = ((dur_raw - item.duration_seconds > item.duration_seconds
+                                 and item.duration_seconds > 1)
+                                or dur_raw - item.duration_seconds > 3)
+                    if abnormal:
+                        last_err = (f"合成音频时长异常（{dur_raw:.2f}s / 字幕 "
+                                    f"{item.duration_seconds:.2f}s）")
+                        self._log(f"第 {item.index} 条温度 {temp:.1f} {last_err}，换温度重试…")
+                        continue
+                    result = r
+                    raw_dur = dur_raw
+                    if ti > 0:
+                        self._log(f"第 {item.index} 条在温度 {temp:.1f} 下配音正常。")
+                    break
 
+                if result is None:
+                    failed_items.append(item.index)
+                    self._log(f"第 {item.index} 条已尝试 0.6~1.0 全部温度仍失败"
+                              f"（{last_err}），跳过该条并继续后续配音。")
+                    continue
+
+                cum_audio += raw_dur
                 engine_bridge.save_result_wav(result, str(out_file))
 
                 if cfg.strict_duration and item.duration_seconds > 0.05:
@@ -121,13 +250,15 @@ class DubbingService:
                         lambda m: self._log(f"第 {item.index} 条：{m}"),
                     )
 
+                dur = audio_tools.get_duration(cfg.ffmpeg_path, str(out_file))
                 if player is not None:
-                    player.add_audio(str(out_file))
+                    # 配音完成即入队；播放器逐条播完才切下一条
+                    player.add_audio(str(out_file), index=item.index,
+                                     duration_hint=dur)
 
                 item.audio_path = str(out_file)
                 item.done = True
                 record_service.save(srt_path, items)
-                dur = audio_tools.get_duration(cfg.ffmpeg_path, str(out_file))
                 done += 1
                 rtf = cum_elapsed / cum_audio if cum_audio > 0 else 0.0
                 self._log(f"第 {item.index} 条完成：{out_file}（实际 {dur:.2f}s / 字幕 {item.duration_seconds:.2f}s）"
@@ -136,12 +267,6 @@ class DubbingService:
                     self.on_progress(DubProgress(current=done, total=len(rng),
                                                  message=f"第 {item.index} 条完成  RTF {rtf:.3f}",
                                                  rtf=rtf, elapsed=cum_elapsed, audio_sec=cum_audio))
-                if ((dur - item.duration_seconds > item.duration_seconds and item.duration_seconds > 1)
-                        or dur - item.duration_seconds > 3):
-                    if self.on_error:
-                        self.on_error(DubProgress(current=item.index,
-                                                  message=f"第 {item.index} 条合成异常"))
-                    break
             except InterruptedError:
                 raise
             except Exception as e:
@@ -153,6 +278,15 @@ class DubbingService:
         if self.on_progress:
             self.on_progress(DubProgress(current=done, total=len(rng), message="完成",
                                          rtf=final_rtf, elapsed=cum_elapsed, audio_sec=cum_audio))
+        if failed_items:
+            preview = "、".join(str(i) for i in failed_items[:15])
+            if len(failed_items) > 15:
+                preview += f" 等 {len(failed_items)} 条"
+            msg = (f"以下字幕已按温度 0.6~1.0（每次 0.1）逐个尝试仍失败，"
+                   f"已跳过：\n{preview}\n\n可检查参考音频/参考文本，或手动调整后重新配音。")
+            self._log(f"⚠ {msg}")
+            if self.on_error:
+                self.on_error(DubProgress(message=msg))
 
 
 def _resolve_ref(cfg: AppConfig, role: str):

@@ -15,11 +15,21 @@ hiddenimports = [
         'dubbing.dubbing_service',
         'dubbing.engine_bridge',
         'dubbing.player',
+        'dubbing.polyphone',
+        'dubbing.g2pw_engine',
         'dubbing.record_service',
+        'dubbing.sensitive_words',
         'dubbing.srt_parser',
         'dubbing.subtitle_generator',
         'dubbing.word_replacement',
+        'dubbing.prosody',
+        'dubbing.rhy_engine',
         'dubbing.video_merger',
+        'jieba',
+        'pypinyin',
+        'pypinyin.phrases_dict',
+        'onnxruntime',
+        'numpy',
         'qwen3_tts_gguf',
         'qwen3_tts_gguf.inference',
         'qwen3_tts_gguf.inference.engine',
@@ -70,11 +80,20 @@ binaries += collect_all("sounddevice")[1]
 datas += collect_all("soundfile")[0]
 binaries += collect_all("soundfile")[1]
 
+# 多音字检测：jieba 词典 / pypinyin 数据
+datas += collect_all("jieba")[0]
+binaries += collect_all("jieba")[1]
+hiddenimports += collect_submodules("jieba")
+datas += collect_all("pypinyin")[0]
+binaries += collect_all("pypinyin")[1]
+hiddenimports += collect_submodules("pypinyin")
+
 # llama.cpp 后端 DLL（关键：llama.py 用 __file__/bin 定位）
 datas.append((r"D:\code\Qwen3-TTS-GGUF\qwen3_tts_gguf\inference\bin", r"qwen3_tts_gguf/inference/bin"))
 
 # 额外数据文件
 datas.append(('D:\\code\\Qwen3-TTS-GGUF\\assets', 'assets'))
+datas.append(('D:\\code\\Qwen3-TTS-GGUF\\dubbing\\data', 'dubbing/data'))
 
 a = Analysis(
     [r"D:\code\Qwen3-TTS-GGUF\63-GUI-Dubbing.py"],
