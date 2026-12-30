@@ -173,7 +173,9 @@ def _get_prosody_model(cfg=None):
 
 def _protect_word_internal(text: str, bounds: List[int]) -> List[int]:
     """字符级模型偶发把 #3/#4 标在双字以上中文词内部（如「债#3务」「更强#3烈」），
-    这里按 jieba 词边界兜底：词内部的短语级/句级边界直接取消。"""
+    或把英文词内部按 WordPiece 子词逐字切开（如「H[#3]e[#3]l[#1]l[#1]o,」），
+    这里按 jieba 词边界与 ASCII 词边界兜底：中文词内部的短语级/句级边界取消，
+    英文/数字词内部的所有边界取消。"""
     try:
         import jieba
     except Exception:
@@ -182,15 +184,20 @@ def _protect_word_internal(text: str, bounds: List[int]) -> List[int]:
     if n != len(bounds):
         return bounds
     inner = [False] * n
+    en_inner = [False] * n
     pos = 0
     for w in jieba.cut(text):
         if len(w) >= 2 and any("\u4e00" <= c <= "\u9fa5" for c in w):
             for k in range(pos, min(pos + len(w) - 1, n)):
                 inner[k] = True
         pos += len(w)
-    if not any(inner):
+    for m in _EN_TOKEN_RE.finditer(text):
+        for k in range(m.start(), min(m.end() - 1, n)):
+            en_inner[k] = True
+    if not any(inner) and not any(en_inner):
         return bounds
-    return [0 if inner[i] and lv >= 3 else lv for i, lv in enumerate(bounds)]
+    return [0 if (inner[i] and lv >= 3) or en_inner[i] else lv
+            for i, lv in enumerate(bounds)]
 
 
 def predict_boundaries(text: str, model=None) -> List[int]:
@@ -391,7 +398,24 @@ def split_mixed_lang(text: str, min_letters: int = 3,
         chunk = text[pos:].strip()
         if chunk:
             pieces.append((chunk, base_language))
-    return pieces or [(text, base_language)]
+    if not pieces:
+        return [(text, base_language)]
+
+    # 纯标点/符号碎片（如「像 Kalshi、Polymarket 这类平台」中的「、」）不单独成段，
+    # 否则引擎会对单标点文本返回空音频；并入相邻片段（优先前一段）。
+    def _has_content(s: str) -> bool:
+        return any(c.isalnum() or ("\u4e00" <= c <= "\u9fa5") for c in s)
+
+    cleaned: List[Tuple[str, str]] = []
+    for pt, lang in pieces:
+        if cleaned and not _has_content(pt):
+            cleaned[-1] = (cleaned[-1][0] + pt, cleaned[-1][1])
+        else:
+            cleaned.append((pt, lang))
+    if len(cleaned) > 1 and not _has_content(cleaned[0][0]):
+        cleaned[1] = (cleaned[0][0] + cleaned[1][0], cleaned[1][1])
+        cleaned.pop(0)
+    return cleaned
 
 
 def build_tts_pieces(text: str, base_language: str, cfg=None) -> List[TTSPiece]:

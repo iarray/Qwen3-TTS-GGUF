@@ -3,6 +3,12 @@
 关键实现：不使用 sounddevice.play()（全局单例流，任何外部 sd.play()/sd.stop()
 都会把当前播放掐断），而是为每条音频自建 OutputStream，按帧写完后由
 finished_callback 通知本条播放结束，再取队列中的下一条。
+
+结尾必须用 CallbackStop（paComplete）而不是 CallbackAbort（paAbort）：
+paAbort 在写完最后一个回调缓冲区后立即中止流，设备缓冲区里尚未播放的
+尾部（本机 MME 默认 latency≈0.18s）会被直接丢弃，听感上就是每条音频
+被「强制切断」；paComplete 会把已提交给设备的缓冲全部播完才触发
+finished_callback。配合首尾几毫秒淡入淡出，避免重开流时的爆音。
 """
 from __future__ import annotations
 
@@ -62,6 +68,7 @@ class WavQueuePlayer:
 
     def _play_one(self, item: PlayItem) -> None:
         """播放单条音频，阻塞直到该条真正播完（或显式停止）"""
+        import numpy as np
         import sounddevice as sd
         import soundfile as sf
 
@@ -73,6 +80,12 @@ class WavQueuePlayer:
         total_frames = len(data)
         channels = data.shape[1]
         expected = total_frames / sr
+        # 首尾极短淡入淡出，消除每条重开输出流时的咔哒声；不超过音频自身长度
+        fade = min(int(sr * 0.008), max(1, total_frames // 8))
+        if fade > 1:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+            data[:fade] *= ramp
+            data[-fade:] *= ramp[::-1]
         done = threading.Event()
         written = [0]
 
@@ -83,8 +96,9 @@ class WavQueuePlayer:
                 written[0] += n
             if n < frames:
                 outdata[n:] = 0
-                # 所有帧已写完：CallbackAbort 让 PortAudio 干净结束本条流
-                raise sd.CallbackAbort
+                # CallbackStop (paComplete)：播完已提交的缓冲后结束，
+                # 不用 CallbackAbort，否则设备缓冲尾部会被强行丢掉。
+                raise sd.CallbackStop
 
         stream = sd.OutputStream(
             samplerate=sr, channels=channels, dtype="float32",
@@ -94,8 +108,9 @@ class WavQueuePlayer:
             self._stream = stream
         try:
             stream.start()
-            # 超时兜底：防止设备异常导致永久卡住；正常情况由 finished_callback 唤醒
-            timeout = max(5.0, expected * 2 + 3.0)
+            # 超时兜底：防止设备异常导致永久卡住；正常情况由 finished_callback 唤醒。
+            # paComplete 会额外排空设备缓冲（约 0.2s），超时留足余量。
+            timeout = max(6.0, expected * 2 + 4.0)
             finished = done.wait(timeout)
             with self._lock:
                 self._played += 1
@@ -111,13 +126,12 @@ class WavQueuePlayer:
         finally:
             with self._lock:
                 self._stream = None
-            for fn in (getattr(stream, "stop", None), getattr(stream, "close", None)):
-                if fn is None:
-                    continue
-                try:
-                    fn()
-                except Exception:
-                    pass
+            # 自然播完时 finished_callback 已触发，close() 即可；
+            # 只有外部强制停止才需要 stop()，避免再次截断尾音。
+            try:
+                stream.close()
+            except Exception:
+                pass
 
     def _worker(self) -> None:
         try:

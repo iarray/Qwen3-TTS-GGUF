@@ -24,6 +24,7 @@ hiddenimports = [
         'dubbing.word_replacement',
         'dubbing.prosody',
         'dubbing.rhy_engine',
+        'dubbing.spanpsp_engine',
         'dubbing.video_merger',
         'jieba',
         'pypinyin',

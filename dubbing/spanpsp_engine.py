@@ -19,6 +19,8 @@ MAX_CHARS = 480  # timing_table 为 512，预留 [CLS]/[SEP] 与余量
 #               "#3::#2::#1":6, "S":7}；复合标签取其中最高韵律级别
 _LABEL_LEVEL = (0, 1, 2, 2, 3, 3, 3, 0)
 _ASCII_ALNUM = re.compile(r"[A-Za-z0-9]")
+# 连续 ASCII 字母/数字串（含 Wi-Fi、don't、iPhone 15 等内部连接符）
+_EN_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\-][A-Za-z0-9]+)*")
 # SpanPSP 把边界标在标点之前（如「涨了#3，」），与 ERNIE/规则版（「涨了，#3」）相反
 _PUNCT = set("，。；：、！？…“”‘’\"'（）()《》〈〉【】[]—-–~～·「」『』,.!?;:")
 
@@ -224,6 +226,13 @@ class SpanPSPEngine:
         out = [0] * len(text)
         for k, level in enumerate(bounds):
             out[enc["orig_pos"][k]] = level
+        # SpanPSP 在中文语料上训练：_encode 把整个英文词映射到同一个 WordPiece
+        # token，CKY 会给词内子 span 打高分，导致「Hello, world」被误判成
+        # 「H[#3]e[#3]l[#1]l[#1]o,[#3]」，送 TTS 变成「H，e，llo, world」。
+        # 连续 ASCII 字母/数字串内部（词尾之后除外）一律不产生韵律边界。
+        for m in _EN_WORD_RE.finditer(text):
+            for k in range(m.start(), m.end() - 1):
+                out[k] = 0
         # 把标点前的边界落到标点字符本身（原文标点已承担停顿，不重复插标点；
         # 若配置了「分段合成」，仍可在标点后正确切段）。
         shifted = [0] * len(text)

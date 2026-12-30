@@ -39,6 +39,51 @@ _VOICE_CACHE_MAX = 16
 _engine = None
 _engine_lock = threading.Lock()
 _engine_model_dir: Optional[str] = None  # 当前引擎使用的模型目录，切换时自动重建
+_engine_talker: Optional[str] = None     # 当前引擎使用的 talker GGUF 文件名
+
+# Talker 量化默认优先级：保持 q5_k 为默认，用户放入 q8_0 等其他量化后可在设置里下拉切换
+DEFAULT_TALKER_GGUF = "qwen3_tts_talker.q5_k.gguf"
+_TALKER_PATTERN = "qwen3_tts_talker.*.gguf"
+
+
+def discover_talker_files(model_dir: str) -> list:
+    """扫描模型目录下可用的 talker GGUF 文件名（按 q5_k / q8_0 / 其他排序）。"""
+    try:
+        d = Path(model_dir)
+        if not d.is_absolute():
+            d = app_paths.BASE_DIR / d
+        names = [p.name for p in d.glob(_TALKER_PATTERN) if p.is_file()]
+    except Exception:
+        names = []
+
+    def _order(name: str):
+        low = name.lower()
+        if low == DEFAULT_TALKER_GGUF.lower():
+            return (0, name)
+        if "q8_0" in low:
+            return (1, name)
+        return (2, name)
+
+    names.sort(key=_order)
+    if not names:
+        return [DEFAULT_TALKER_GGUF]
+    return names
+
+
+def resolve_talker_gguf(model_dir: str, preferred: Optional[str] = None) -> str:
+    """返回实际使用的 talker GGUF 文件名；首选配置值，不存在则回退默认/首个可用文件。"""
+    available = discover_talker_files(model_dir)
+    want = str(preferred or "").strip()
+    if want:
+        p = Path(want)
+        if p.is_absolute() and p.exists():
+            return str(p)
+        if want in available:
+            return want
+    if DEFAULT_TALKER_GGUF in available:
+        return DEFAULT_TALKER_GGUF
+    return available[0]
+
 
 # ── 参考音频规范化（修复「超长/高采样率参考音频」合成崩溃）────────────────
 # 实测：44.1k 立体声参考音频首次重采样约 18 秒；超过 8 秒的参考音频（如
@@ -265,21 +310,25 @@ def _normalize_ref_audio(path: str,
 
 def get_engine(model_dir: Optional[str] = None,
                onnx_provider: str = "DML",
-               predictor_use_gpu: bool = True):
+               predictor_use_gpu: bool = True,
+               talker_gguf: Optional[str] = None):
     """获取（或首次创建）常驻引擎。
     - model_dir=None（默认）：复用当前引擎；若尚无引擎则回退到 "model-base"。
       内部调用（get_voice/synthesize）用此模式，避免误触发目录重建。
     - model_dir=<路径>：显式指定，若与当前实例不同则关闭旧引擎并按新目录重建。
+    - talker_gguf：Talker GGUF 文件名或绝对路径；切换量化时也会重建引擎并清音色缓存。
     """
-    global _engine, _engine_model_dir
+    global _engine, _engine_model_dir, _engine_talker
     with _engine_lock:
         # 复用模式：已有可用引擎直接返回，不做目录检查
         if model_dir is None and _engine is not None and _engine.ready:
             return _engine
         model_dir = str(model_dir or "model-base")
-        # 模型目录切换：释放旧引擎（音色缓存也要清，锚点绑定旧模型）
-        if _engine is not None and _engine_model_dir != model_dir:
-            logger.info(f"[Bridge] 模型目录变更 {_engine_model_dir} -> {model_dir}，重建引擎")
+        talker = resolve_talker_gguf(model_dir, talker_gguf)
+        # 模型目录 / Talker 量化切换：释放旧引擎（音色缓存也要清，锚点绑定旧模型）
+        if _engine is not None and (_engine_model_dir != model_dir or _engine_talker != talker):
+            logger.info(f"[Bridge] 引擎配置变更 model_dir {_engine_model_dir} -> {model_dir}, "
+                        f"talker {_engine_talker} -> {talker}，重建引擎")
             try:
                 _engine.shutdown()
             except Exception:
@@ -287,11 +336,13 @@ def get_engine(model_dir: Optional[str] = None,
             _engine = None
             _VOICE_CACHE.clear()
             _engine_model_dir = None
+            _engine_talker = None
         if _engine is None or not _engine.ready:
             # 上次崩溃可能留下占显存的解码子进程，加载新引擎前先清理
             cleanup_stale_workers()
             from qwen3_tts_gguf.inference.engine import TTSEngine
-            logger.info(f"[Bridge] 加载引擎: model_dir={model_dir}, onnx={onnx_provider}")
+            logger.info(f"[Bridge] 加载引擎: model_dir={model_dir}, talker={talker}, "
+                        f"onnx={onnx_provider}")
             # 进程内解码（官方 GUI 同款 subprocess_decoder=False）：
             # 子进程解码在 Windows 上由 multiprocessing spawn 拉起 worker，
             # 无控制台的 GUI 进程 spawn 时会不断弹出黑色命令行窗口；改为主进程
@@ -303,10 +354,12 @@ def get_engine(model_dir: Optional[str] = None,
                 verbose=False,
                 subprocess_decoder=False,
                 predictor_use_gpu=predictor_use_gpu,
+                talker_gguf=talker,
             )
             if not _engine:
                 raise RuntimeError("引擎加载失败，请检查模型目录")
             _engine_model_dir = model_dir
+            _engine_talker = talker
             _record_workers()
         return _engine
 
@@ -318,7 +371,7 @@ def is_loaded() -> bool:
 
 
 def shutdown_engine() -> None:
-    global _engine, _engine_model_dir
+    global _engine, _engine_model_dir, _engine_talker
     with _engine_lock:
         if _engine is not None:
             try:
@@ -327,8 +380,15 @@ def shutdown_engine() -> None:
                 pass
             _engine = None
         _engine_model_dir = None
+        _engine_talker = None
         _VOICE_CACHE.clear()
     _clear_workers_file()
+
+
+def current_talker() -> Optional[str]:
+    """当前已加载引擎使用的 talker GGUF 文件名（未加载返回 None）"""
+    with _engine_lock:
+        return _engine_talker if (_engine is not None and _engine.ready) else None
 
 
 def get_voice(ref_audio_path: str, prompt_text: str,
@@ -387,6 +447,8 @@ def synthesize(text: str,
                temperature: float = 0.8,
                top_k: int = 50,
                top_p: float = 1.0,
+               min_p: float = 0.0,
+               sub_temperature: float = 0.8,
                seed: Optional[int] = None,
                sub_seed: Optional[int] = None,
                max_retries: int = 4,
@@ -436,9 +498,10 @@ def synthesize(text: str,
                 temperature=temp,
                 top_k=top_k,
                 top_p=top_p,
+                min_p=min_p,
                 seed=s,
                 sub_seed=ss,
-                sub_temperature=0.8,
+                sub_temperature=sub_temperature,
                 streaming=False,
             )
             result = stream.clone(text=text, language=language, config=cfg)

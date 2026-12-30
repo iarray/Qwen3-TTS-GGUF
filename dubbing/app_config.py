@@ -15,6 +15,32 @@ DEFAULT_PROSODY_PUNCTS = ("", "", "，", "。")
 DEFAULT_PROSODY_PAUSE_MS = (0, 0, 0, 250)
 PROSODY_ACTION_OPTIONS = ("none", "punct", "segment")
 
+# 采样参数默认值（设置窗口「恢复默认」按钮使用；全局作用于所有配音）
+DEFAULT_SAMPLING = {
+    "temperature": 0.75,
+    "top_k": 15,
+    "top_p": 0.8,
+    "min_p": 0.0,
+    "sub_temperature": 0.8,
+}
+
+# 音色离群自检默认值（每行配音后与锚点 spk_emb 比对，离群时收紧采样重试）
+# 阈值 0.965：实测同一角色正常句多在 0.976~0.983，低于 ~0.965 时人耳可听出音色异常
+DEFAULT_VOICE_CHECK = {
+    "enabled": True,
+    "threshold": 0.965,
+    "max_retries": 3,
+}
+VOICE_CHECK_MIN_CHARS = 8  # 旧版仅对 <=8 字短句自检；现已改为每行检测，保留常量兼容
+
+# 极短句与下一行合并配音（可配置，默认 <=5 字，同角色最多连并 3 行）
+DEFAULT_SHORT_MERGE = {
+    "enabled": True,
+    "chars": 5,
+}
+SHORT_MERGE_MAX_LINES = 3  # 一组最多合并几行，避免长文本拼接
+SHORT_MERGE_MAX_GAP_SEC = 1.0  # 相邻字幕时间空档超过该值不合并
+
 
 def normalize_prosody_actions(value) -> List[str]:
     """规范化四级动作（长度固定 4，非法值回落默认）"""
@@ -80,9 +106,18 @@ class AppConfig:
     temperature: float = 0.75
     top_k: int = 15
     top_p: float = 0.8
+    min_p: float = 0.0               # Talker Min-P 采样阈值（过滤低概率噪声）
+    sub_temperature: float = 0.8     # Predictor 阶段温度（越低声学越稳定）
+    talker_gguf: str = ""            # Talker 量化文件名（空=默认 q5_k；可在设置里切换 q8_0）
+    voice_check_enabled: bool = True       # 每行音色离群自检
+    voice_check_threshold: float = 0.965   # 与角色锚点 spk_emb 的余弦相似度阈值
+    voice_check_max_retries: int = 3       # 离群时最多重试次数（取 sim 最高的一版）
     autoplay: bool = True  # 自动播放开关（持久化）
     # 字幕生成：短句合并阈值（含标点，<= 该值合并；0 关闭合并）
     merge_threshold: int = 4
+    # 配音时极短句与下一行同角色字幕合并为一次合成（两行仍映射同一音频）
+    short_merge_enabled: bool = DEFAULT_SHORT_MERGE["enabled"]
+    short_merge_chars: int = DEFAULT_SHORT_MERGE["chars"]
     # 韵律断句（只改送 TTS 的文本，不改字幕/右侧列表）
     # prosody_backend: "ernie" | "spanpsp" | "rule" | "off"
     prosody_enabled: bool = True
@@ -120,11 +155,25 @@ def load() -> AppConfig:
             cfg.max_speed_factor = float(data.get("max_speed_factor", 2.0))
             cfg.silence_ms = int(data.get("silence_ms", 300))
             cfg.gap_mode = data.get("gap_mode", "MinGap")
-            cfg.temperature = float(data.get("temperature", 0.75))
-            cfg.top_k = int(data.get("top_k", 15))
-            cfg.top_p = float(data.get("top_p", 0.8))
+            cfg.temperature = float(data.get("temperature", DEFAULT_SAMPLING["temperature"]))
+            cfg.top_k = int(data.get("top_k", DEFAULT_SAMPLING["top_k"]))
+            cfg.top_p = float(data.get("top_p", DEFAULT_SAMPLING["top_p"]))
+            cfg.min_p = max(0.0, min(1.0, float(data.get("min_p", DEFAULT_SAMPLING["min_p"]))))
+            cfg.sub_temperature = max(0.0, min(1.5, float(
+                data.get("sub_temperature", DEFAULT_SAMPLING["sub_temperature"]))))
+            cfg.talker_gguf = str(data.get("talker_gguf", "") or "")
+            cfg.voice_check_enabled = bool(
+                data.get("voice_check_enabled", DEFAULT_VOICE_CHECK["enabled"]))
+            cfg.voice_check_threshold = max(0.0, min(1.0, float(
+                data.get("voice_check_threshold", DEFAULT_VOICE_CHECK["threshold"]))))
+            cfg.voice_check_max_retries = max(0, min(5, int(
+                data.get("voice_check_max_retries", DEFAULT_VOICE_CHECK["max_retries"]))))
             cfg.autoplay = bool(data.get("autoplay", True))
             cfg.merge_threshold = max(0, int(data.get("merge_threshold", 4)))
+            cfg.short_merge_enabled = bool(
+                data.get("short_merge_enabled", DEFAULT_SHORT_MERGE["enabled"]))
+            cfg.short_merge_chars = max(0, min(20, int(
+                data.get("short_merge_chars", DEFAULT_SHORT_MERGE["chars"]))))
             backend = str(data.get("prosody_backend") or "").strip().lower()
             if backend not in ("ernie", "spanpsp", "rule", "off"):
                 backend = "ernie" if bool(data.get("prosody_enabled", True)) else "off"

@@ -11,12 +11,12 @@ from __future__ import annotations
 import shutil
 import tempfile
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import app_paths, audio_tools
-from .srt_parser import SubtitleItem
+from .srt_parser import SubtitleItem, join_subtitle_texts
 
 SAMPLE_RATE = 32000
 GAP_MODE_ORIGINAL = "OriginalGap"
@@ -24,13 +24,15 @@ GAP_MODE_ORIGINAL = "OriginalGap"
 
 @dataclass
 class _Segment:
-    index: int
+    index: int                      # 首行序号（输出 SRT 的序号）
     source_path: str
     concat_path: str = ""
     samples: int = 0
     start_samples: int = 0
     gap_samples_after: int = 0
-    item: Optional[SubtitleItem] = None
+    item: Optional[SubtitleItem] = None  # 首行字幕（用于 OriginalGap 对齐）
+    indexes: List[int] = field(default_factory=list)  # 共享该 wav 的所有原字幕序号
+    items: List[SubtitleItem] = field(default_factory=list)  # 对应字幕项
 
 
 def _seconds_to_samples(ts: float) -> int:
@@ -82,16 +84,34 @@ def merge(srt_path: str,
 
     item_by_index = {it.index: it for it in items}
 
-    segments: List[_Segment] = []
+    # 极短句合并配音时，.rec 中多行会指向同一个 wav；按物理路径去重，
+    # 保证只拼接一次，同时在时间轴里把这几行字幕合并成一行输出。
+    seen_paths: Dict[str, _Segment] = {}
     for idx, path in sorted(record.items()):
-        if Path(path).exists():
-            segments.append(_Segment(index=idx, source_path=path,
-                                     item=item_by_index.get(idx)))
-        else:
+        p = Path(path)
+        if not p.exists():
             if log:
                 log(f"跳过第 {idx} 条：音频文件不存在 {path}")
+            continue
+        key = str(p.resolve())
+        seg = seen_paths.get(key)
+        if seg is None:
+            it = item_by_index.get(idx)
+            seg = _Segment(index=idx, source_path=path, item=it,
+                           indexes=[idx], items=[it] if it is not None else [])
+            seen_paths[key] = seg
+        else:
+            seg.indexes.append(idx)
+            it = item_by_index.get(idx)
+            if it is not None:
+                seg.items.append(it)
+    segments = list(seen_paths.values())
     if not segments:
         raise RuntimeError("记录中没有可用的音频文件")
+    merged = [s for s in segments if len(s.indexes) > 1]
+    if merged and log:
+        log(f"共享音频去重：{len(merged)} 组多行共用一个 wav，"
+            f"共 {len(record)} 条字幕 → {len(segments)} 段音频（不重复拼接）")
 
     work_dir = Path(tempfile.gettempdir()) / f"qwen3tts_merge_{uuid.uuid4().hex}"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -203,16 +223,20 @@ def merge(srt_path: str,
         ])
 
         # ============ 5. 生成时间轴 ============
-        lines: List[Tuple[int, int, int, str, str, str]] = []
+        # 每行 tuple: (显示序号标签, 起始样本, 结束样本, 角色, 合并后文本, 源音频)
+        lines: List[Tuple[str, int, int, str, str, str]] = []
         for seg in segments:
-            text = (seg.item.text if seg.item else "").replace("\r", " ").replace("\n", " ")
-            if seg.item is not None:
-                sub_dur = seg.item.duration_seconds
+            label = "+".join(str(i) for i in seg.indexes)
+            parts = [(it.text or "").replace("\r", " ").replace("\n", " ")
+                     for it in seg.items]
+            text = join_subtitle_texts(parts)
+            if seg.items:
+                sub_dur = sum(it.duration_seconds for it in seg.items)
                 real_dur = seg.samples / SAMPLE_RATE
                 if abs(sub_dur - real_dur) > 0.01 and log:
-                    log(f"字幕行 {seg.index}，字幕时长：{sub_dur:.3f}s；实际时长：{real_dur:.3f}s；"
+                    log(f"字幕行 {label}，字幕时长：{sub_dur:.3f}s；实际时长：{real_dur:.3f}s；"
                         f"偏差 {abs(sub_dur - real_dur):.3f}s")
-            lines.append((seg.index, seg.start_samples, seg.start_samples + seg.samples,
+            lines.append((label, seg.start_samples, seg.start_samples + seg.samples,
                           seg.item.role if seg.item else "未知", text, seg.source_path))
 
         # 用成品真实样本数核对，把残余差值补到最后一行
@@ -240,13 +264,15 @@ def merge(srt_path: str,
         srt_new_audio_lines: List[str] = []
         srt2_lines: List[str] = []
 
-        for (idx, start, end, role, text, source) in lines:
-            mapping_lines.append(f"{idx} | {_format_ts(start)} - {_format_ts(end)} | [{role}] {text} | {source}")
-            srt_new_audio_lines.append(str(idx))
+        for seq, (label, start, end, role, text, source) in enumerate(lines, 1):
+            srt_idx = str(seq)  # 输出 SRT 序号连续（避免合并后出现 1、3 跳号）
+            mapping_lines.append(
+                f"{label} | {_format_ts(start)} - {_format_ts(end)} | [{role}] {text} | {source}")
+            srt_new_audio_lines.append(srt_idx)
             srt_new_audio_lines.append(f"{_format_srt_ts(start)} --> {_format_srt_ts(end)}")
             srt_new_audio_lines.append(_trim_trailing_punctuation(text))
             srt_new_audio_lines.append("")
-            srt2_lines.append(str(idx))
+            srt2_lines.append(srt_idx)
             srt2_lines.append(f"{_format_srt_ts(start)} --> {_format_srt_ts(end)}")
             srt2_lines.append(f"[{role}] {text}")
             srt2_lines.append("")

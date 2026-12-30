@@ -18,12 +18,14 @@ class TTSEngine:
     Qwen3-TTS 引擎：资源池与 Stream 工厂。
     """
     def __init__(self, model_dir="model", onnx_provider="CUDA", llm_use_gpu=True, chunk_size=12, verbose=True, subprocess_decoder=True, load_llm=True,
-                 predictor_use_gpu: Optional[bool] = None):
+                 predictor_use_gpu: Optional[bool] = None, talker_gguf: Optional[str] = None):
         """
         Args:
             predictor_use_gpu: Predictor (工匠模型) 是否放 GPU。
                 None (默认) = 跟随 llm_use_gpu，保持原有行为。
                 False       = Predictor 放 CPU，Talker 仍在 GPU。
+            talker_gguf: 显式指定 Talker GGUF 文件名（相对 model_dir）或绝对路径；
+                None = 默认 qwen3_tts_talker.q5_k.gguf，保持原有行为。
 
         为什么需要这个开关：
             Predictor 每帧要做 16 次串行 llama_decode（1 次 prefill + 15 步自回归），
@@ -44,8 +46,11 @@ class TTSEngine:
         self.chunk_size = chunk_size
         
         # 路径定义 (全线使用 Path 对象)
+        talker_path = Path(talker_gguf) if talker_gguf else None
+        if talker_path is not None and not talker_path.is_absolute():
+            talker_path = self.model_dir / talker_path
         self.paths = {
-            "talker_gguf": self.model_dir / "qwen3_tts_talker.q5_k.gguf",
+            "talker_gguf": talker_path or (self.model_dir / "qwen3_tts_talker.q5_k.gguf"),
             "predictor_gguf": self.model_dir / "qwen3_tts_predictor.q8_0.gguf",
             "decoder_onnx": self.model_dir / "qwen3_tts_decoder.fp16.onnx",
             "codec_enc_onnx": self.model_dir / "qwen3_tts_codec_encoder.fp16.onnx",

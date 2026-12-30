@@ -113,6 +113,33 @@ def parse(path: str) -> List[SubtitleItem]:
     return items
 
 
+def join_subtitle_texts(texts: List[str]) -> str:
+    """把多条短字幕拼成一句送给 TTS，并用于最终合成音频的一行字幕文本。
+
+    相邻两句若前一句已带停顿标点、或后一句以标点开头，则直接拼接；
+    否则补一个逗号（英文片段补 ", "），避免「是的没错」连读生硬。
+    """
+    out = ""
+    for raw in texts:
+        t = (raw or "").strip()
+        if not t:
+            continue
+        if not out:
+            out = t
+            continue
+        prev = out[-1]
+        head = t[0]
+        if (prev in "，。；：、！？,.!?;:…—–~～"
+                or head in "，。；：、！？,.!?;:…—–~～"
+                or head in "”’\"')）】》」』"):
+            out += t
+        elif prev.isascii() and prev.isalpha() and head.isascii() and head.isalpha():
+            out += ", " + t
+        else:
+            out += "，" + t
+    return out
+
+
 def get_roles(items: List[SubtitleItem]) -> List[str]:
     seen = []
     for it in items:

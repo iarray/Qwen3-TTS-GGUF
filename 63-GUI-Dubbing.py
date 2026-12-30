@@ -393,8 +393,11 @@ class SettingsDialog(tb.Toplevel):
     _VARS = ("model_dir_var", "polyphone_dir_var", "ffmpeg_var", "lang_var",
              "default_name_var", "start_var", "end_var", "silence_var",
              "original_gap_var", "strict_var", "max_speed_var", "autoplay_var",
-             "temp_var", "topk_var", "topp_var",
-             "merge_var", "prosody_enabled_var", "prosody_dir_var",
+             "temp_var", "topk_var", "topp_var", "min_p_var", "sub_temp_var",
+             "voice_check_var", "voice_threshold_var", "voice_retries_var",
+             "talker_var",
+             "merge_var", "short_merge_var", "short_merge_chars_var",
+             "prosody_enabled_var", "prosody_dir_var",
              "mixed_lang_var", "mixed_min_var")
     _LIST_VARS = ("prosody_act_vars", "prosody_punct_vars", "prosody_pause_vars")
 
@@ -449,28 +452,37 @@ class SettingsDialog(tb.Toplevel):
         tb.Label(base, text="模型目录").grid(row=0, column=0, sticky="w", pady=4)
         tb.Entry(base, textvariable=app.model_dir_var, bootstyle="light").grid(
             row=0, column=1, sticky="ew", padx=(8, 6), pady=4)
-        tb.Button(base, text="浏览…", width=8, bootstyle="primary-outline",
-                  command=app._browse_model_dir).grid(row=0, column=2, pady=4)
-        tb.Label(base, text="多音字模型目录").grid(row=1, column=0, sticky="w", pady=4)
+        self._browse_model_btn = tb.Button(
+            base, text="浏览…", width=8, bootstyle="primary-outline",
+            command=self._on_browse_model_dir)
+        self._browse_model_btn.grid(row=0, column=2, pady=4)
+        tb.Label(base, text="Talker 量化").grid(row=1, column=0, sticky="w", pady=4)
+        self._talker_combo = tb.Combobox(
+            base, textvariable=app.talker_var, width=30,
+            state="readonly", bootstyle="light")
+        self._talker_combo.grid(row=1, column=1, sticky="w", padx=(8, 6), pady=4)
+        tb.Button(base, text="刷新", width=8, bootstyle="secondary-outline",
+                  command=self._refresh_talker_options).grid(row=1, column=2, pady=4)
+        tb.Label(base, text="多音字模型目录").grid(row=2, column=0, sticky="w", pady=4)
         tb.Entry(base, textvariable=app.polyphone_dir_var, bootstyle="light").grid(
-            row=1, column=1, sticky="ew", padx=(8, 6), pady=4)
-        tb.Button(base, text="浏览…", width=8, bootstyle="primary-outline",
-                  command=app._browse_polyphone_dir).grid(row=1, column=2, pady=4)
-        tb.Label(base, text="ffmpeg 路径").grid(row=2, column=0, sticky="w", pady=4)
-        tb.Entry(base, textvariable=app.ffmpeg_var, bootstyle="light").grid(
             row=2, column=1, sticky="ew", padx=(8, 6), pady=4)
         tb.Button(base, text="浏览…", width=8, bootstyle="primary-outline",
-                  command=app._browse_ffmpeg).grid(row=2, column=2, pady=4)
-        tb.Label(base, text="文本语言").grid(row=3, column=0, sticky="w", pady=4)
+                  command=app._browse_polyphone_dir).grid(row=2, column=2, pady=4)
+        tb.Label(base, text="ffmpeg 路径").grid(row=3, column=0, sticky="w", pady=4)
+        tb.Entry(base, textvariable=app.ffmpeg_var, bootstyle="light").grid(
+            row=3, column=1, sticky="ew", padx=(8, 6), pady=4)
+        tb.Button(base, text="浏览…", width=8, bootstyle="primary-outline",
+                  command=app._browse_ffmpeg).grid(row=3, column=2, pady=4)
+        tb.Label(base, text="文本语言").grid(row=4, column=0, sticky="w", pady=4)
         tb.Combobox(base, textvariable=app.lang_var, values=TEXT_LANGS, width=12,
                     state="readonly", bootstyle="light").grid(
-            row=3, column=1, sticky="w", padx=(8, 0), pady=4)
-        tb.Label(base, text="默认角色").grid(row=4, column=0, sticky="w", pady=4)
+            row=4, column=1, sticky="w", padx=(8, 0), pady=4)
+        tb.Label(base, text="默认角色").grid(row=5, column=0, sticky="w", pady=4)
         self._default_combo = tb.Combobox(
             base, textvariable=app.default_name_var,
             values=[r.name for r in app.ref_audios], width=24,
             bootstyle="light")
-        self._default_combo.grid(row=4, column=1, sticky="w", padx=(8, 0), pady=4)
+        self._default_combo.grid(row=5, column=1, sticky="w", padx=(8, 0), pady=4)
 
         # ---- 配音 ----
         dub = tb.Labelframe(body, text="配音", padding=10)
@@ -504,6 +516,18 @@ class SettingsDialog(tb.Toplevel):
                   command=self._import_rec).grid(row=3, column=2, columnspan=2,
                                                  sticky="e", pady=4)
 
+        tb.Checkbutton(dub, text="极短句与下一行合并配音（≤",
+                       variable=app.short_merge_var,
+                       bootstyle="round-toggle").grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        tb.Entry(dub, textvariable=app.short_merge_chars_var, width=4,
+                 bootstyle="light").grid(row=4, column=2, sticky="w", padx=(4, 4), pady=(6, 2))
+        tb.Label(dub, text="字，同角色）").grid(row=4, column=3, sticky="w", pady=(6, 2))
+        tb.Label(dub, text="合并后两行字幕映射同一个 wav、只合成一次；"
+                           "最终合成音频输出为一行字幕。",
+                 foreground="#5b8578", wraplength=780, justify="left").grid(
+            row=5, column=0, columnspan=4, sticky="w", pady=(0, 2))
+
         # ---- 采样参数 ----
         samp = tb.Labelframe(body, text="采样参数", padding=10)
         samp.grid(row=2, column=0, sticky="ew", pady=(0, 6))
@@ -516,6 +540,32 @@ class SettingsDialog(tb.Toplevel):
         tb.Label(samp, text="Top_P").grid(row=0, column=4, sticky="w", pady=4)
         tb.Entry(samp, textvariable=app.topp_var, width=8, bootstyle="light").grid(
             row=0, column=5, sticky="w", padx=(8, 0), pady=4)
+        tb.Label(samp, text="Min_P").grid(row=1, column=0, sticky="w", pady=4)
+        tb.Entry(samp, textvariable=app.min_p_var, width=8, bootstyle="light").grid(
+            row=1, column=1, sticky="w", padx=(8, 18), pady=4)
+        tb.Label(samp, text="Sub_Temperature").grid(row=1, column=2, sticky="w", pady=4)
+        tb.Entry(samp, textvariable=app.sub_temp_var, width=8, bootstyle="light").grid(
+            row=1, column=3, sticky="w", padx=(8, 18), pady=4)
+        tb.Button(samp, text="恢复默认", width=10, bootstyle="secondary-outline",
+                  command=self._reset_sampling_defaults).grid(
+            row=1, column=4, columnspan=2, sticky="w", padx=(8, 0), pady=4)
+        tb.Checkbutton(samp, text="音色离群自检", variable=app.voice_check_var,
+                       bootstyle="round-toggle").grid(
+            row=3, column=0, sticky="w", pady=(6, 4))
+        tb.Label(samp, text="相似度阈值").grid(row=3, column=1, sticky="e", padx=(8, 0), pady=(6, 4))
+        tb.Entry(samp, textvariable=app.voice_threshold_var, width=6,
+                 bootstyle="light").grid(row=3, column=2, sticky="w", padx=(8, 12), pady=(6, 4))
+        tb.Label(samp, text="最大重试").grid(row=3, column=3, sticky="w", pady=(6, 4))
+        tb.Entry(samp, textvariable=app.voice_retries_var, width=6,
+                 bootstyle="light").grid(row=3, column=4, sticky="w", padx=(8, 0), pady=(6, 4))
+        tb.Label(samp, text="全局作用于所有配音；Min_P 过滤低概率采样噪声，"
+                           "Sub_Temperature 控制 Predictor 声学阶段稳定性。"
+                           "Talker 量化切换后，下次加载模型或开始配音时自动重建引擎。\n"
+                           "音色离群自检：每行配音后与角色锚点比对说话人相似度，低于阈值时"
+                           "逐步收紧采样并换种子重试，取相似度最高的一版；建议阈值 0.965~0.97"
+                           "（0.94 只能拦住严重换人，实测正常句均约 0.976，掉到 0.960 听感已明显不同）。",
+                 foreground="#5b8578", wraplength=800, justify="left").grid(
+            row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
 
         # ---- 字幕生成 / 韵律断句 / 中英混读 ----
         sp = tb.Labelframe(body, text="字幕生成 / 韵律断句 / 中英混读", padding=10)
@@ -592,8 +642,42 @@ class SettingsDialog(tb.Toplevel):
                   command=self._cancel).pack(side=RIGHT, padx=(0, 8))
 
         self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self._refresh_talker_options()
         self._refresh_prosody_state_hint()
         self.grab_set()
+
+    def _refresh_talker_options(self):
+        """扫描当前模型目录下的 talker GGUF，刷新下拉并保留已选值"""
+        app = self.app
+        model_dir = app._resolve_model_dir(app.model_dir_var.get().strip() or "model-base")
+        names = engine_bridge.discover_talker_files(model_dir)
+        cur = app.talker_var.get().strip()
+        resolved = engine_bridge.resolve_talker_gguf(model_dir, cur)
+        if cur and cur not in names:
+            names.append(cur)
+        self._talker_combo.configure(values=names)
+        app.talker_var.set(resolved)
+
+    def _on_browse_model_dir(self):
+        self.app._browse_model_dir()
+        self._refresh_talker_options()
+
+    def _reset_sampling_defaults(self):
+        """恢复采样参数默认值（仅采样区，不动其他设置）"""
+        app = self.app
+        d = app_config.DEFAULT_SAMPLING
+        app.temp_var.set(str(d["temperature"]))
+        app.topk_var.set(str(d["top_k"]))
+        app.topp_var.set(str(d["top_p"]))
+        app.min_p_var.set(str(d["min_p"]))
+        app.sub_temp_var.set(str(d["sub_temperature"]))
+        vc = app_config.DEFAULT_VOICE_CHECK
+        app.voice_check_var.set(bool(vc["enabled"]))
+        app.voice_threshold_var.set(str(vc["threshold"]))
+        app.voice_retries_var.set(str(vc["max_retries"]))
+        sm = app_config.DEFAULT_SHORT_MERGE
+        app.short_merge_var.set(bool(sm["enabled"]))
+        app.short_merge_chars_var.set(str(sm["chars"]))
 
     def _on_mousewheel(self, event):
         try:
@@ -778,6 +862,9 @@ class DubbingGUI:
         self._prosody_rows: Dict[int, tuple] = {}
         self._prosody_sig = None
         self._prosody_token = 0
+        # 共享同一 wav 的字幕序号（极短句合并配音）；{音频路径: [序号, ...]}
+        self._shared_audio: Dict[str, List[int]] = {}
+        self._search_matches: List[int] = []
         self.poly_busy = False
         self._poly_then_dub = False
         self.cancel_event: Optional[threading.Event] = None
@@ -785,10 +872,10 @@ class DubbingGUI:
         # 视频合成与配音完全独立：独立的 busy 标志与取消事件，互不锁按钮
         self.video_busy = False
         self.video_cancel_event: Optional[threading.Event] = None
-        # 后台线程 -> UI 的消息队列（播放器日志也要走它）
+        # 后台线程 -> UI 的消息队列
         self._ui_queue: "queue.Queue[tuple]" = queue.Queue()
-        self.player = WavQueuePlayer(
-            on_log=lambda msg: self._ui_queue.put(("log", msg)))
+        # 播放队列状态只显示在右上角标签，不再刷屏日志
+        self.player = WavQueuePlayer(on_log=None)
         self._logo_img = None
         self._model_state_cache = None
         self.video_rows: Dict[str, CharacterVideoSetting] = {
@@ -845,8 +932,21 @@ class DubbingGUI:
         self.temp_var = tb.StringVar(value=str(c.temperature))
         self.topk_var = tb.StringVar(value=str(c.top_k))
         self.topp_var = tb.StringVar(value=str(c.top_p))
+        self.min_p_var = tb.StringVar(value=str(getattr(c, "min_p", 0.0)))
+        self.sub_temp_var = tb.StringVar(value=str(getattr(c, "sub_temperature", 0.8)))
+        self.voice_check_var = tb.BooleanVar(
+            value=bool(getattr(c, "voice_check_enabled", True)))
+        self.voice_threshold_var = tb.StringVar(
+            value=str(getattr(c, "voice_check_threshold", 0.965)))
+        self.voice_retries_var = tb.StringVar(
+            value=str(getattr(c, "voice_check_max_retries", 3)))
+        self.talker_var = tb.StringVar(value=getattr(c, "talker_gguf", "") or "")
         # 字幕生成 / 韵律断句 / 中英混读
         self.merge_var = tb.StringVar(value=str(c.merge_threshold))
+        self.short_merge_var = tb.BooleanVar(
+            value=bool(getattr(c, "short_merge_enabled", True)))
+        self.short_merge_chars_var = tb.StringVar(
+            value=str(getattr(c, "short_merge_chars", 5)))
         self.prosody_enabled_var = tb.BooleanVar(value=bool(c.prosody_enabled))
         self.prosody_backend_var = tb.StringVar(
             value=_PROSODY_BACKEND_LABELS.get(
@@ -1074,6 +1174,31 @@ class DubbingGUI:
             top, textvariable=self.prosody_state_var, foreground="#5b8578",
             font=("Microsoft YaHei UI", 9, "bold"))
         self.prosody_state_label.grid(row=0, column=1, sticky="e", padx=(8, 0))
+
+        # 字幕搜索：实时筛选 + 上一个/下一个跳转（只影响列表展示，不影响配音数据）
+        search_row = tb.Frame(top)
+        search_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        self.search_var = tb.StringVar(value="")
+        self.search_var.trace_add("write", lambda *_: self._on_sub_search())
+        self.search_entry = tb.Entry(search_row, textvariable=self.search_var,
+                                     width=24, bootstyle="light")
+        self.search_entry.pack(side=LEFT, padx=(0, 6))
+        tb.Label(search_row, text="搜索文本/角色/序号", foreground="#7a9f92").pack(
+            side=LEFT, padx=(0, 6))
+        self.search_count_var = tb.StringVar(value="")
+        tb.Label(search_row, textvariable=self.search_count_var,
+                 foreground="#5b8578", width=12).pack(side=LEFT)
+        tb.Button(search_row, text="◀", width=3, bootstyle="secondary-outline",
+                  command=lambda: self._jump_sub_search(-1)).pack(side=LEFT, padx=(2, 0))
+        tb.Button(search_row, text="▶", width=3, bootstyle="secondary-outline",
+                  command=lambda: self._jump_sub_search(1)).pack(side=LEFT, padx=(2, 0))
+        tb.Button(search_row, text="清除", width=6, bootstyle="secondary-outline",
+                  command=self._clear_sub_search).pack(side=LEFT, padx=(2, 0))
+        self.search_entry.bind("<Return>", lambda _e: self._jump_sub_search(1))
+        self.search_entry.bind("<Shift-Return>", lambda _e: self._jump_sub_search(-1))
+        self.search_entry.bind("<Escape>", lambda _e: self._clear_sub_search())
+        self.root.bind("<Control-f>", lambda _e: self.search_entry.focus_set())
+
         self.sub_tree = tb.Treeview(
             right,
             columns=("index", "start", "end", "role", "text", "prosody", "poly", "status"),
@@ -1085,7 +1210,7 @@ class DubbingGUI:
                                          ("text", "文本", 205, W),
                                          ("prosody", "韵律断句", 155, W),
                                          ("poly", "多音字替换", 100, W),
-                                         ("status", "状态", 44, CENTER)):
+                                         ("status", "状态", 88, CENTER)):
             self.sub_tree.heading(col, text=text)
             self.sub_tree.column(col, width=width, minwidth=36, stretch=False, anchor=anchor)
         self.sub_tree.tag_configure("poly_changed",
@@ -1358,6 +1483,7 @@ class DubbingGUI:
         self._read_ui_to_config()
         app_config.save(self.config)
         model_dir = self._resolve_model_dir(self.config.model_dir)
+        talker_gguf = getattr(self.config, "talker_gguf", "") or ""
         self.model_state_var.set("模型 加载中…")
         self.model_state_label.configure(foreground="#d97706")
         self.load_btn.configure(state=DISABLED)
@@ -1365,7 +1491,8 @@ class DubbingGUI:
 
         def worker():
             try:
-                engine_bridge.get_engine(model_dir=model_dir, onnx_provider="DML")
+                engine_bridge.get_engine(model_dir=model_dir, onnx_provider="DML",
+                                         talker_gguf=talker_gguf)
                 self._ui_queue.put(("model_loaded", None))
             except Exception as e:
                 self._ui_queue.put(("model_load_failed", str(e)))
@@ -1405,11 +1532,26 @@ class DubbingGUI:
         c.strict_duration = self.strict_var.get()
         c.max_speed_factor = self._parse_float(self.max_speed_var.get(), 2.0)
         c.default_role_name = self.default_name_var.get()
-        c.temperature = self._parse_float(self.temp_var.get(), 0.75)
+        d = app_config.DEFAULT_SAMPLING
+        c.temperature = self._parse_float(self.temp_var.get(), d["temperature"])
         c.top_k = self._parse_int(self.topk_var.get())
-        c.top_p = self._parse_float(self.topp_var.get(), 0.8)
+        c.top_p = self._parse_float(self.topp_var.get(), d["top_p"])
+        c.min_p = max(0.0, min(1.0, self._parse_float(
+            self.min_p_var.get(), d["min_p"])))
+        c.sub_temperature = max(0.0, min(1.5, self._parse_float(
+            self.sub_temp_var.get(), d["sub_temperature"])))
+        vc = app_config.DEFAULT_VOICE_CHECK
+        c.voice_check_enabled = bool(self.voice_check_var.get())
+        c.voice_check_threshold = max(0.0, min(1.0, self._parse_float(
+            self.voice_threshold_var.get(), vc["threshold"])))
+        c.voice_check_max_retries = max(0, min(5, self._parse_int(
+            self.voice_retries_var.get())))
+        c.talker_gguf = self.talker_var.get().strip()
         c.autoplay = bool(self.autoplay_var.get())
         c.merge_threshold = max(0, self._parse_int(self.merge_var.get()))
+        c.short_merge_enabled = bool(self.short_merge_var.get())
+        c.short_merge_chars = max(0, min(20, self._parse_int(
+            self.short_merge_chars_var.get()) or app_config.DEFAULT_SHORT_MERGE["chars"]))
         c.prosody_backend = _PROSODY_BACKEND_BY_LABEL.get(
             self.prosody_backend_var.get(), "ernie")
         c.prosody_enabled = bool(self.prosody_enabled_var.get())
@@ -1587,6 +1729,56 @@ class DubbingGUI:
             return "…", False
         return row
 
+    def _display_status(self, item):
+        """极短句合并配音时，标记两行字幕共享同一个音频文件。"""
+        base = item.status_text
+        if item.done and item.audio_path:
+            group = self._shared_audio.get(item.audio_path)
+            if group and len(group) > 1:
+                first = group[0]
+                return (f"已完成(合#{first})" if item.index == first
+                        else f"合#{first}→已完成")
+        return base
+
+    def _rebuild_shared_audio(self) -> None:
+        groups: Dict[str, List[int]] = {}
+        for idx, path in sorted(self.record.items()):
+            if path:
+                groups.setdefault(path, []).append(idx)
+        self._shared_audio = {p: idxs for p, idxs in groups.items() if len(idxs) > 1}
+
+    def _sub_matches(self, item, query: str) -> bool:
+        return (query in (item.text or "").lower()
+                or query in (item.role or "").lower()
+                or query in str(item.index))
+
+    def _on_sub_search(self) -> None:
+        self._refresh_sub_tree()
+        if self._search_matches:
+            iid = str(self._search_matches[0])
+            if self.sub_tree.exists(iid):
+                self.sub_tree.selection_set(iid)
+                self.sub_tree.see(iid)
+
+    def _jump_sub_search(self, delta: int) -> None:
+        matches = self._search_matches
+        if not matches:
+            return
+        sel = self.sub_tree.selection()
+        cur = int(sel[0]) if sel and sel[0].isdigit() else None
+        if cur in matches:
+            pos = matches.index(cur)
+        else:
+            pos = -1 if delta > 0 else 0
+        target = matches[(pos + delta) % len(matches)]
+        iid = str(target)
+        if self.sub_tree.exists(iid):
+            self.sub_tree.selection_set(iid)
+            self.sub_tree.see(iid)
+
+    def _clear_sub_search(self) -> None:
+        self.search_var.set("")
+
     def _row_values(self, item):
         res = self.poly_results.get(item.index)
         poly_text = ""
@@ -1594,7 +1786,8 @@ class DubbingGUI:
             poly_text = "、".join(f"{c.char}→{c.replacement}" for c in res.changes)
         pros_text, _ = self._prosody_cell(item)
         return (item.index, item.start_text, item.end_text, item.role,
-                item.text.replace("\n", " "), pros_text, poly_text, item.status_text)
+                item.text.replace("\n", " "), pros_text, poly_text,
+                self._display_status(item))
 
     def _row_tags(self, item):
         res = self.poly_results.get(item.index)
@@ -1669,6 +1862,11 @@ class DubbingGUI:
         self._refresh_prosody_state()
         if self.subtitle_items:
             self._refresh_sub_tree()
+        model_dir = self._resolve_model_dir(self.config.model_dir)
+        want = engine_bridge.resolve_talker_gguf(model_dir, self.config.talker_gguf)
+        loaded = engine_bridge.current_talker()
+        if loaded and loaded != want:
+            self._log(f"Talker 已切换为 {want}：下次加载模型或开始配音时自动重建引擎。")
 
     def _on_dub_option_toggle(self, which: str) -> None:
         """主界面「按原字幕留白 / 严格匹配时长」开关：立即写回配置并提示"""
@@ -1685,6 +1883,7 @@ class DubbingGUI:
 
     def _refresh_sub_tree(self):
         self.sub_tree.delete(*self.sub_tree.get_children())
+        self._rebuild_shared_audio()
         sig = self._prosody_signature()
         if sig != self._prosody_sig:
             self._prosody_sig = sig
@@ -1692,9 +1891,17 @@ class DubbingGUI:
             self._prosody_token += 1
             if self.subtitle_items and self.config.prosody_enabled:
                 self._start_prosody_worker(self._prosody_token)
+        q = (self.search_var.get() if hasattr(self, "search_var") else "").strip().lower()
+        matches = []
         for item in self.subtitle_items:
+            if q and not self._sub_matches(item, q):
+                continue
+            matches.append(item.index)
             self.sub_tree.insert("", END, iid=str(item.index),
                                  values=self._row_values(item), tags=self._row_tags(item))
+        self._search_matches = matches
+        if hasattr(self, "search_count_var"):
+            self.search_count_var.set(f"{len(matches)} 条匹配" if q else "")
 
     def _clear_poly_results(self, log: bool = False) -> None:
         """清空多音字替换结果（字幕/手动词典变更后需重新替换）。"""

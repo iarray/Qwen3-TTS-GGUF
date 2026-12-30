@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import app_paths, audio_tools, engine_bridge, prosody, record_service
-from .app_config import AppConfig
+from .app_config import (AppConfig, SHORT_MERGE_MAX_GAP_SEC,
+                         SHORT_MERGE_MAX_LINES)
 from .chinese_number import process_text
 from .polyphone import SentenceCorrection
 from .prosody import build_tts_pieces, describe_plan
-from .srt_parser import SubtitleItem
+from .srt_parser import SubtitleItem, join_subtitle_texts
 from .word_replacement import WordReplacement
 
 
@@ -35,7 +36,7 @@ class DubbingService:
 
     def _synthesize_pieces(self, pieces, ref, cfg: AppConfig, temp: float,
                            base_language: str, cancel_event=None,
-                           item_index: int = 0):
+                           item_index: int = 0, sampling: Optional[Dict] = None):
         """按合成计划逐段合成并拼接（段间插入配置的静音）。
 
         - 英文片段（language=english）失败时自动回退 base_language 重试一次；
@@ -60,14 +61,20 @@ class DubbingService:
                 if li > 0:
                     self._log(f"第 {item_index} 条片段 {pi + 1}/{len(pieces)} 以 "
                               f"{piece.language} 模式失败，回退 {base_language} 模式重试：{piece.text}")
+                sp = sampling or {}
                 r = engine_bridge.synthesize(
                     text=piece.text,
                     ref_audio_path=ref.audio_path,
                     prompt_text=ref.text or "",
                     language=lang,
-                    temperature=temp,
+                    temperature=float(sp.get("temperature", temp)),
                     top_k=cfg.top_k,
                     top_p=cfg.top_p,
+                    min_p=float(sp.get("min_p", getattr(cfg, "min_p", 0.0))),
+                    sub_temperature=float(sp.get(
+                        "sub_temperature", getattr(cfg, "sub_temperature", 0.8))),
+                    seed=sp.get("seed"),
+                    sub_seed=sp.get("sub_seed"),
                     max_retries=0,  # 关掉 bridge 内置重试，由本层统一按温度序列尝试
                     on_log=self._log,
                 )
@@ -100,6 +107,113 @@ class DubbingService:
         if self.on_log:
             self.on_log(msg)
 
+    @staticmethod
+    def _guard_short_comma(pieces, item_index: int, on_log) -> None:
+        """≤5 字短句带逗号时，仅对送 TTS 的文本去掉逗号。
+
+        实测：Qwen3-TTS 的 ICL prompt 中，参考锚点约 86~119 帧远大于短句
+        token 数，trailing_text_pool 为 None；逗号落在 prefill 末尾/生成起点
+        附近，容易被当成换句话或换说话人（短句带逗号说话人相似度显著低于
+        无逗号长句，如「啊，真的」0.911 -> 去逗号 0.958）。
+        字幕原文、.rec 记录与右侧列表均不变。
+        """
+        for p in pieces:
+            t = p.text or ""
+            if len(t) > 5 or p.language == "english":
+                continue
+            if "，" not in t and "," not in t and "、" not in t:
+                continue
+            cleaned = t.replace("，", "").replace(",", "").replace("、", "").strip()
+            if cleaned:
+                p.text = cleaned
+                if on_log:
+                    on_log(f"第 {item_index} 条短句「{t}」送 TTS 前去掉逗号"
+                           f"（降低音色漂移，字幕原文不变）")
+
+    @staticmethod
+    def _build_short_groups(rng: List[SubtitleItem], cfg: AppConfig
+                            ) -> List[List[SubtitleItem]]:
+        """把极短句与下一行同角色字幕归为一组，共用一次 TTS 合成。
+
+        - 含标点字数 <= short_merge_chars（默认 5）且下一行同角色、时间相邻时
+          先合并一次；之后仅当「下一行自身也是短句」且「合并后仍 <= 阈值」
+          才继续并入，最多 3 行，避免吞掉正常长度的句子。
+        - 同组所有字幕都指向同一个 wav（以首行序号命名），因此不会重复合成，
+          .rec 中会出现多行指向同一路径；audio_merger 按路径去重。
+        """
+        enabled = bool(getattr(cfg, "short_merge_enabled", True))
+        threshold = int(getattr(cfg, "short_merge_chars", 5)) if enabled else 0
+        groups: List[List[SubtitleItem]] = []
+        i, n = 0, len(rng)
+        while i < n:
+            grp = [rng[i]]
+            if threshold > 0 and 0 < len(rng[i].text.strip()) <= threshold:
+                while len(grp) < SHORT_MERGE_MAX_LINES and i + len(grp) < n:
+                    nxt = rng[i + len(grp)]
+                    if nxt.role != grp[0].role or not nxt.text.strip():
+                        break
+                    if nxt.start - grp[-1].end > SHORT_MERGE_MAX_GAP_SEC:
+                        break
+                    if len(grp) >= 2:
+                        if len(nxt.text.strip()) > threshold:
+                            break
+                        combined = join_subtitle_texts(
+                            [x.text.strip() for x in grp])
+                        if len(combined) > threshold:
+                            break
+                    grp.append(nxt)
+            groups.append(grp)
+            i += len(grp)
+        return groups
+
+    @staticmethod
+    def _should_voice_check(pieces, cfg: AppConfig) -> bool:
+        """是否对该条做音色离群自检。
+
+        早期只对 ≤8 字短句和含英文片段做自检，实测长句同样会掉到低相似度
+        （如 13 字带逗号的「战前油价大概70美元一桶，」q8_0 仅 0.9605，
+        低于同角色 0.976 的均值 2σ 以上），因此改为启用开关后**每行都检测**。
+        自检本身只是 SpeakerEncoder 一次编码（约 70ms），只有低于阈值才触发重试。
+        """
+        return bool(getattr(cfg, "voice_check_enabled", True))
+
+    @staticmethod
+    def _voice_similarity(engine, audio, anchor_spk) -> float:
+        """计算生成音频与角色锚点 spk_emb 的余弦相似度（SpeakerEncoder，~70ms）"""
+        import numpy as np
+        enc = getattr(engine, "speaker_encoder", None)
+        if enc is None or audio is None or anchor_spk is None:
+            return 0.0
+        x = np.asarray(audio, dtype=np.float32).ravel()
+        if x.size == 0:
+            return 0.0
+        emb = np.asarray(enc.encode_audio(x), dtype=np.float32).ravel()
+        ref = np.asarray(anchor_spk, dtype=np.float32).ravel()
+        return float(np.dot(emb, ref) /
+                     (np.linalg.norm(emb) * np.linalg.norm(ref) + 1e-9))
+
+    @staticmethod
+    def _voice_check_sampling(cfg: AppConfig, attempt: int) -> Dict:
+        """离群重试的采样阶梯：逐步收紧温度/min_p/sub_temperature 并换种子。
+
+        第 1 次不动种子，只收紧采样；第 2/3 次进一步收紧并换种子，
+        跳出固定 seed=42 的坏采样轨迹。sub_seed 同步跟随种子变化。
+        """
+        base_temp = float(cfg.temperature)
+        base_min_p = float(getattr(cfg, "min_p", 0.0))
+        base_sub = float(getattr(cfg, "sub_temperature", 0.8))
+        if attempt <= 1:
+            temp, min_p, sub = max(0.3, base_temp - 0.15), max(base_min_p, 0.05), min(base_sub, 0.6)
+            seed = 42
+        elif attempt == 2:
+            temp, min_p, sub = max(0.3, base_temp - 0.30), max(base_min_p, 0.10), min(base_sub, 0.5)
+            seed = 42 + 7919
+        else:
+            temp, min_p, sub = max(0.3, base_temp - 0.30), max(base_min_p, 0.10), min(base_sub, 0.5)
+            seed = 42 + 7919 * (attempt - 1)
+        return {"temperature": temp, "min_p": min_p, "sub_temperature": sub,
+                "seed": seed, "sub_seed": 45 + (seed - 42)}
+
     def run(self, srt_path: str,
             items: List[SubtitleItem],
             cfg: AppConfig,
@@ -129,6 +243,11 @@ class DubbingService:
         language = _map_lang(cfg.text_lang)
 
         self._log(f"开始配音：区间 {start}-{end}，共 {len(rng)} 条，本地引擎直调（{model_dir}）")
+        if bool(getattr(cfg, "voice_check_enabled", True)):
+            _thr = float(getattr(cfg, "voice_check_threshold", 0.965))
+            if _thr < 0.95:
+                self._log(f"⚠ 音色自检阈值 {_thr:.3f} 偏低：同一角色正常句实测多在 0.976~0.983，"
+                          f"掉到 ~0.960 听感已明显不同；建议在设置里调到 0.965~0.97")
         try:
             _pkind, _plabel = prosody.backend_status(cfg)
             self._log(f"[韵律断句] 当前后端：{_plabel}")
@@ -137,7 +256,8 @@ class DubbingService:
 
         # 预加载引擎（阻塞一次，之后复用）
         try:
-            engine_bridge.get_engine(model_dir=model_dir, onnx_provider=onnx_provider)
+            engine_bridge.get_engine(model_dir=model_dir, onnx_provider=onnx_provider,
+                                     talker_gguf=getattr(cfg, "talker_gguf", ""))
         except Exception as e:
             self._log(f"❌ 引擎加载失败：{e}")
             return
@@ -147,35 +267,49 @@ class DubbingService:
         # 没有结果时，该条只套手动词典。
         poly_map: Dict[int, SentenceCorrection] = dict(polyphone_results or {})
 
+        groups = self._build_short_groups(rng, cfg)
+        merged_groups = [g for g in groups if len(g) > 1]
+        if merged_groups:
+            preview = "、".join(
+                "+".join(str(it.index) for it in g) for g in merged_groups[:8])
+            self._log(f"[极短句合并] 阈值 ≤{cfg.short_merge_chars} 字（同角色）："
+                      f"{len(merged_groups)} 组共用合成 → {preview}"
+                      + ("…" if len(merged_groups) > 8 else ""))
+
         done = 0
         cum_elapsed = 0.0   # 累计推理耗时（秒，不含引擎加载）
         cum_audio = 0.0     # 累计生成音频时长（秒）
         failed_items: List[int] = []
-        for item in rng:
+        for group in groups:
+            item = group[0]
+            label = ("第 " + "+".join(str(it.index) for it in group) + " 条"
+                     if len(group) > 1 else f"第 {item.index} 条")
+            target_dur = sum(it.duration_seconds for it in group)
             if cancel_event and cancel_event.is_set():
                 raise InterruptedError("配音已停止")
             if self.on_progress:
                 rtf = cum_elapsed / cum_audio if cum_audio > 0 else 0.0
                 self.on_progress(DubProgress(current=done, total=len(rng),
-                                             message=f"正在配音第 {item.index} 条…",
+                                             message=f"正在配音{label}…",
                                              rtf=rtf, elapsed=cum_elapsed, audio_sec=cum_audio))
+            # 同组多条字幕共用首行序号命名的 wav，只合成一次
             out_file = app_paths.segment_file(srt_path, item.index)
             try:
                 if not item.text.strip():
-                    self._log(f"第 {item.index} 条文本为空，跳过。")
+                    self._log(f"{label}文本为空，跳过。")
                     continue
 
                 ref = _resolve_ref(cfg, item.role)
                 if ref is None:
-                    self._log(f"第 {item.index} 条：角色『{item.role}』未配置有效声音（参考音频缺失），跳过。")
+                    self._log(f"{label}：角色『{item.role}』未配置有效声音（参考音频缺失），跳过。")
                     continue
 
-                res = poly_map.get(item.index)
-                if res is not None:
-                    # 手动词典 + 多音字纠正后的文本（字幕原文不变）
-                    txt = res.corrected
-                else:
-                    txt = replacement.replace(item.text)
+                corrected_texts = []
+                for it in group:
+                    res = poly_map.get(it.index)
+                    corrected_texts.append(
+                        res.corrected if res is not None else replacement.replace(it.text))
+                txt = join_subtitle_texts(corrected_texts)
                 # 韵律断句（#1~#4）+ 中英混读：先在原文上分段，再对中文片段做数字/符号
                 # 规范化（英文片段保留原数字，交给 english 模式读 fifteen 等）
                 pieces = build_tts_pieces(txt, language, cfg)
@@ -183,12 +317,13 @@ class DubbingService:
                     if p.language != "english":
                         p.text = process_text(p.text)
                 pieces = [p for p in pieces if p.text.strip()]
+                self._guard_short_comma(pieces, item.index, self._log)
                 if not pieces:
-                    self._log(f"第 {item.index} 条文本为空，跳过。")
+                    self._log(f"{label}文本为空，跳过。")
                     continue
                 fix_text = process_text(txt)
                 # 实际送 TTS 的文本（韵律断句插入的标点/分段、中英混读、数字规范化都体现在这里）
-                self._log(f"第 {item.index} 条：请求 TTS（角色『{item.role}』→ {ref.name}） 说："
+                self._log(f"{label}：请求 TTS（角色『{item.role}』→ {ref.name}） 说："
                           f"{describe_plan(pieces)}")
 
                 # 温度重试序列：先用配置温度，异常时按 0.6~1.0 每次 +0.1 逐个尝试
@@ -212,65 +347,138 @@ class DubbingService:
                     except Exception as ex:
                         cum_elapsed += time.perf_counter() - t0
                         last_err = str(ex)
-                        self._log(f"第 {item.index} 条温度 {temp:.1f} 异常：{last_err}，换温度重试…")
+                        self._log(f"{label}温度 {temp:.1f} 异常：{last_err}，换温度重试…")
                         continue
                     cum_elapsed += time.perf_counter() - t0
                     if built is None:
                         last_err = "TTS 返回空音频或片段合成失败（可能触发无限生成卡死）"
-                        self._log(f"第 {item.index} 条温度 {temp:.1f} 失败：{last_err}，换温度重试…")
+                        self._log(f"{label}温度 {temp:.1f} 失败：{last_err}，换温度重试…")
                         continue
                     r, dur_raw = built
-                    abnormal = ((dur_raw - item.duration_seconds > item.duration_seconds
-                                 and item.duration_seconds > 1)
-                                or dur_raw - item.duration_seconds > 3)
+                    abnormal = ((dur_raw - target_dur > target_dur
+                                 and target_dur > 1)
+                                or dur_raw - target_dur > 3)
                     if abnormal:
                         last_err = (f"合成音频时长异常（{dur_raw:.2f}s / 字幕 "
-                                    f"{item.duration_seconds:.2f}s）")
-                        self._log(f"第 {item.index} 条温度 {temp:.1f} {last_err}，换温度重试…")
+                                    f"{target_dur:.2f}s）")
+                        self._log(f"{label}温度 {temp:.1f} {last_err}，换温度重试…")
                         continue
                     result = r
                     raw_dur = dur_raw
                     if ti > 0:
-                        self._log(f"第 {item.index} 条在温度 {temp:.1f} 下配音正常。")
+                        self._log(f"{label}在温度 {temp:.1f} 下配音正常。")
                     break
 
+                # 音色离群自检（短句 / 中英混读）：与角色锚点 spk_emb 比对余弦相似度，
+                # 低于阈值时逐步收紧采样并换种子重试，取相似度最高的一版落盘。
+                if result is not None and self._should_voice_check(pieces, cfg):
+                    try:
+                        t_chk = time.perf_counter()
+                        anchor = engine_bridge.get_voice(ref.audio_path, ref.text or "")
+                        anchor_spk = getattr(anchor, "spk_emb", None) if anchor else None
+                        engine = engine_bridge.get_engine()
+                        threshold = float(getattr(cfg, "voice_check_threshold", 0.94))
+                        max_retries = int(getattr(cfg, "voice_check_max_retries", 3))
+                        if anchor_spk is not None and getattr(engine, "speaker_encoder", None) is not None:
+                            best_sim = self._voice_similarity(engine, result.audio, anchor_spk)
+                            cum_elapsed += time.perf_counter() - t_chk
+                            best_result, best_dur = result, raw_dur
+                            self._log(f"{label}音色自检：sim={best_sim:.4f}"
+                                      f"（阈值 {threshold:.3f}）")
+                            if best_sim < threshold and max_retries > 0:
+                                for attempt in range(1, max_retries + 1):
+                                    if cancel_event and cancel_event.is_set():
+                                        raise InterruptedError("配音已停止")
+                                    sp = self._voice_check_sampling(cfg, attempt)
+                                    t0 = time.perf_counter()
+                                    try:
+                                        built = self._synthesize_pieces(
+                                            pieces, ref, cfg, sp["temperature"], language,
+                                            cancel_event=cancel_event, item_index=item.index,
+                                            sampling=sp)
+                                    except InterruptedError:
+                                        raise
+                                    except Exception as ex:
+                                        cum_elapsed += time.perf_counter() - t0
+                                        self._log(f"{label}音色自检第 {attempt} 次"
+                                                  f"重试异常：{ex}")
+                                        continue
+                                    cum_elapsed += time.perf_counter() - t0
+                                    if built is None:
+                                        self._log(f"{label}音色自检第 {attempt} 次"
+                                                  f"重试合成失败")
+                                        continue
+                                    r_try, dur_try = built
+                                    abnormal = ((dur_try - target_dur > target_dur
+                                                 and target_dur > 1)
+                                                or dur_try - target_dur > 3)
+                                    if abnormal:
+                                        self._log(f"{label}音色自检第 {attempt} 次"
+                                                  f"重试时长异常（{dur_try:.2f}s / 字幕 "
+                                                  f"{target_dur:.2f}s）")
+                                        continue
+                                    t_sim = time.perf_counter()
+                                    sim = self._voice_similarity(engine, r_try.audio, anchor_spk)
+                                    cum_elapsed += time.perf_counter() - t_sim
+                                    self._log(f"{label}音色自检第 {attempt} 次重试"
+                                              f"（temp={sp['temperature']:.2f}, "
+                                              f"min_p={sp['min_p']:.2f}, "
+                                              f"sub_temp={sp['sub_temperature']:.2f}, "
+                                              f"seed={sp['seed']}）：sim={sim:.4f}")
+                                    if sim > best_sim:
+                                        best_sim, best_result, best_dur = sim, r_try, dur_try
+                                    if best_sim >= threshold:
+                                        break
+                                if best_result is not result:
+                                    self._log(f"{label}音色自检采用相似度最高的一版："
+                                              f"sim={best_sim:.4f}")
+                                elif best_sim < threshold:
+                                    self._log(f"{label}音色自检重试后仍低于阈值"
+                                              f"（最高 sim={best_sim:.4f}），保留当前版本")
+                            result, raw_dur = best_result, best_dur
+                    except InterruptedError:
+                        raise
+                    except Exception as ex:
+                        self._log(f"{label}音色自检不可用，跳过：{ex}")
+
                 if result is None:
-                    failed_items.append(item.index)
-                    self._log(f"第 {item.index} 条已尝试 0.6~1.0 全部温度仍失败"
+                    failed_items.extend(it.index for it in group)
+                    self._log(f"{label}已尝试 0.6~1.0 全部温度仍失败"
                               f"（{last_err}），跳过该条并继续后续配音。")
                     continue
 
                 cum_audio += raw_dur
                 engine_bridge.save_result_wav(result, str(out_file))
 
-                if cfg.strict_duration and item.duration_seconds > 0.05:
+                if cfg.strict_duration and target_dur > 0.05:
                     audio_tools.adjust_duration(
                         cfg.ffmpeg_path, str(out_file), str(out_file),
-                        item.duration_seconds, cfg.max_speed_factor,
-                        lambda m: self._log(f"第 {item.index} 条：{m}"),
+                        target_dur, cfg.max_speed_factor,
+                        lambda m: self._log(f"{label}：{m}"),
                     )
 
                 dur = audio_tools.get_duration(cfg.ffmpeg_path, str(out_file))
                 if player is not None:
-                    # 配音完成即入队；播放器逐条播完才切下一条
+                    # 只入队一次（同组多条字幕共享这个 wav）；播完才切下一条
                     player.add_audio(str(out_file), index=item.index,
                                      duration_hint=dur)
 
-                item.audio_path = str(out_file)
-                item.done = True
+                for it in group:
+                    it.audio_path = str(out_file)
+                    it.done = True
                 record_service.save(srt_path, items)
-                done += 1
+                done += len(group)
                 rtf = cum_elapsed / cum_audio if cum_audio > 0 else 0.0
-                self._log(f"第 {item.index} 条完成：{out_file}（实际 {dur:.2f}s / 字幕 {item.duration_seconds:.2f}s）"
+                self._log(f"{label}完成：{out_file}（实际 {dur:.2f}s / 字幕 {target_dur:.2f}s）"
                           f"  累计 RTF={rtf:.3f}")
                 if self.on_progress:
                     self.on_progress(DubProgress(current=done, total=len(rng),
-                                                 message=f"第 {item.index} 条完成  RTF {rtf:.3f}",
+                                                 message=f"{label}完成  RTF {rtf:.3f}",
                                                  rtf=rtf, elapsed=cum_elapsed, audio_sec=cum_audio))
             except InterruptedError:
                 raise
             except Exception as e:
-                self._log(f"第 {item.index} 条失败：{e}")
+                self._log(f"{label}失败：{e}")
 
         final_rtf = cum_elapsed / cum_audio if cum_audio > 0 else 0.0
         self._log(f"配音完成：共 {done} 条，音频 {cum_audio:.2f}s，推理耗时 {cum_elapsed:.2f}s，"
