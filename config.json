@@ -2,14 +2,14 @@
   "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
   "model_dir": "model-base",
   "polyphone_dir": "D:/code/Qwen3-TTS-GGUF/models/g2pw",
-  "last_srt_path": "E:/book/剑桥中国史/3.srt",
-  "start_index": 400,
+  "last_srt_path": "E:/新建文件夹/贝森特.srt",
+  "start_index": 11,
   "end_index": 0,
   "text_lang": "中文",
   "default_role_name": "男_中年",
   "strict_duration": false,
   "max_speed_factor": 2.0,
-  "silence_ms": 0,
+  "silence_ms": 10,
   "gap_mode": "MinGap",
   "temperature": 0.9,
   "top_k": 50,
@@ -20,8 +20,11 @@
   "voice_check_enabled": true,
   "voice_check_threshold": 0.965,
   "voice_check_max_retries": 3,
-  "autoplay": false,
-  "merge_threshold": 4,
+  "engine_pool_size": 3,
+  "max_concurrent_tasks": 2,
+  "auto_merge_after_dub": true,
+  "autoplay": true,
+  "merge_threshold": 0,
   "short_merge_enabled": true,
   "short_merge_chars": 5,
   "prosody_enabled": true,
@@ -145,12 +148,6 @@
       "language": "中文"
     },
     {
-      "name": "男_六神磊磊",
-      "audio_path": "D:\\ref_audio\\男_六神磊磊.json",
-      "text": "",
-      "language": "中文"
-    },
-    {
       "name": "男_萧彻",
       "audio_path": "D:\\ref_audio\\男_萧彻.json",
       "text": "",
@@ -164,8 +161,8 @@
     },
     {
       "name": "男_六神磊磊1",
-      "audio_path": "D:/ref_audio/男_六神磊磊.wav",
-      "text": "打开《河山》这本书，我读着读着，你情不自禁就想到金庸小说《天龙八部》里的许多人物和情节。拿到这个书啊。",
+      "audio_path": "D:/ref_audio/男-六神磊磊-wav.wav",
+      "text": "打开《河山》这本书，我读着读着，你情不自禁就想到金庸小说《天龙八部》里的许多人物和情节。",
       "language": "中文"
     },
     {
@@ -176,15 +173,330 @@
     }
   ],
   "role_settings": {
-    "默认": {
+    "主持人Maria": {
       "enabled": true,
-      "name": "男_中年"
+      "name": "来都来了3"
+    },
+    "贝森特": {
+      "enabled": true,
+      "name": "男_六神磊磊1"
     }
   },
-  "character_videos": {
-    "默认": {
-      "enabled": true,
-      "video_path": ""
+  "character_videos": {},
+  "open_srt_paths": [
+    "E:/book/剑桥中国史/13.srt",
+    "E:/新建文件夹/贝森特.srt"
+  ],
+  "playback_srt_path": "E:/新建文件夹/贝森特.srt",
+  "file_projects": {
+    "e:\\book\\剑桥中国史\\5.srt": {
+      "text_lang": "中文",
+      "start_index": 0,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 0,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\6.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\7.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\9.srt": {
+      "text_lang": "中文",
+      "start_index": 1887,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\10.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\8.srt": {
+      "text_lang": "中文",
+      "start_index": 1873,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\11.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\12.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\13.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\andj.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\alex.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "主持人": {
+          "enabled": true,
+          "name": "男_中年"
+        },
+        "Matthew": {
+          "enabled": true,
+          "name": "男_贾丸"
+        }
+      }
+    },
+    "e:\\book\\剑桥中国史\\雅虎.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "主持人": {
+          "enabled": true,
+          "name": "女_燕外之意"
+        },
+        "丹尼尔": {
+          "enabled": true,
+          "name": "男_大老师"
+        },
+        "艾伦": {
+          "enabled": true,
+          "name": "男_中年"
+        }
+      }
+    },
+    "e:\\新建文件夹\\马丁2.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "Brandon": {
+          "enabled": true,
+          "name": "男_大老师"
+        },
+        "马丁": {
+          "enabled": true,
+          "name": "男_渊博"
+        }
+      }
+    },
+    "e:\\新建文件夹\\贝森特.srt": {
+      "text_lang": "中文",
+      "start_index": 11,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "主持人Maria": {
+          "enabled": true,
+          "name": "来都来了3"
+        },
+        "贝森特": {
+          "enabled": true,
+          "name": "男_六神磊磊1"
+        }
+      }
     }
-  }
+  },
+  "audio_segment_format": "flac",
+  "audio_output_format": "m4a",
+  "audio_output_bitrate": "128k",
+  "video_use_dubbing_audio": true,
+  "video_burn_subtitles": true,
+  "video_watermark_enabled": true,
+  "video_watermark_text": "有猫译\n视频仅供学习参考\n观点仅代表嘉宾\n不代表本人",
+  "video_watermark_show_date": true,
+  "video_watermark_date": "2026.12.30",
+  "video_watermark_align": "right",
+  "ai_edit_asr_dir": "",
+  "ai_edit_clip_min": 60.0,
+  "ai_edit_clip_max": 300.0,
+  "ai_edit_filter_ads": true,
+  "ai_edit_use_llm": false,
+  "ai_edit_llm_model": "",
+  "ai_edit_mode": "vision",
+  "ai_edit_vision_api": "http://127.0.0.1:8085/v1",
+  "ai_edit_vision_model": "qwen4-35b-a3b-gsq-rco-iq3-xxs",
+  "ai_edit_vision_batch": 9,
+  "ai_edit_target_sec": 0.0,
+  "ai_edit_target_over_sec": 60.0,
+  "ai_edit_target_speakers": "",
+  "ai_edit_srt": "",
+  "ai_edit_skip_intro_sec": 0.0,
+  "ai_edit_skip_outro_sec": 0.0,
+  "ai_edit_auto_skip_intro": true,
+  "asr_engine": "parakeet",
+  "asr_api": "http://127.0.0.1:8000/v1",
+  "asr_api_key": "",
+  "asr_model": "",
+  "asr_language": "en",
+  "asr_speakers": 2,
+  "asr_qwen_dir": "",
+  "asr_parakeet_dir": "",
+  "asr_diarize": true,
+  "asr_diar_model": ""
 }

@@ -17,6 +17,8 @@ tokenizers>=0.22
 # GUI
 ttkbootstrap>=2.2.2
 windnd>=1.0.7
+# 视频右上角水印绘制（Pillow 生成 PNG 水印图）
+pillow>=10.0
 
 # ---- 以下仅导出/量化（1x/2x 号脚本）需要
 # pip install torch>=2.10 torchaudio>=2.10 torchvision>=0.28.0 

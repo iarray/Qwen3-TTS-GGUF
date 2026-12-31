@@ -1,12 +1,17 @@
-"""长文本转多角色字幕生成（移植自 srt-helper 的 SubtitleGeneratorV2.cs，按配音需求调整切分）
+"""长文本转多角色字幕生成（移植自 srt-helper 的 SubtitleGeneratorV2.cs）
 
 规则：
   - 按「角色名：」识别对话中的角色，未识别的行继承上一个角色
-  - 遇到 `，。；？` 就拆成一条字幕；紧跟其后的连续标点（如 `。”`、`？！`、`……`）
-    整体归前一条，不把后面的标点拆到下一行
-  - 超长句不再按字数强制拆（只在标点处断）
-  - 拆出的单条（含标点）字数 <= 合并阈值（默认 4）时与下一条合并（同角色才合，
-    持续合并到超过阈值）；最后一条不足则并入上一条（同角色才并）；阈值设为 0 关闭合并
+  - 恢复旧版「标点强制拆分 + 超长兜底切分」的拆条方式：
+    · 遇到 `，。；？！`（含半角 `, . ; ? !` 与省略号 `…`）就在标点后拆成一条字幕；
+      紧跟其后的连续标点 / 闭合引号 / 括号（如 `。”`、`？”`、`。"`、`？！`、`……`）
+      整体归前一条，不把标点或引号甩到下一行
+    · 半角小数点 / 千分位（3.14、1,000）不拆
+    · 没有断句标点的超长片段沿用旧版二级切分：先在软标点（`：`、`:`、`、`）处断开，
+      找不到就按 `MAX_CUT_LEN`（50 字）兜底硬切，避免整段并成一条
+  - 默认不合并短句（merge_threshold=0，与旧版一致）；把阈值设为 >0 时可把拆出的
+    单条（含标点）字数 <= 阈值的短句与下一条合并（同角色才合）；最后一条不足则并入
+    上一条（同角色才并）；阈值设为 0 关闭合并
   - 输出带 [角色] 前缀的 SRT，时间轴按 每字耗时 * 字数 顺推
 """
 from __future__ import annotations
@@ -18,13 +23,14 @@ from typing import List, Optional, Sequence, Tuple
 _ROLE_LINE_RE = re.compile(r"^(.+?)：")
 _LINE_START_NAME_RE = re.compile(r"^([^:：\r\n]+)[:：]")
 
-# 拆条标点：遇到即断句（连续标点串整体归前一条）
-_BREAK_PUNCT = set("，。；？")
-# 可作为“标点串”跟随前一条的字符（含闭合引号/括号/省略号/破折号等）
-_TRAIL_PUNCT = set("，。；？！：、,.;:?!…—–~～-”’\"'」』）)】》〉")
+# 断句标点（全角，遇到即拆；半角 , . ; ? ! 在 _is_break_at 中判断）
+_BREAK_PUNCT = set("，。；？！;?!…")
+# 可作为“标点串”跟随前一条的字符（含闭合引号/括号/省略号/破折号/半角标点等）
+_TRAIL_PUNCT = set("，。；？！：、,.;:?!…—–~～-”’\"'」』）)】》〉]］")
 
-DEFAULT_MERGE_THRESHOLD = 4  # 拆出单条字数（含标点）<= 该阈值则合并；0 关闭合并
-MIN_ITEM_CHARS = DEFAULT_MERGE_THRESHOLD  # 兼容旧名
+MAX_CUT_LEN = 50             # 超长无标点片段兜底硬切的最大字数（旧版规则）
+DEFAULT_MERGE_THRESHOLD = 0  # 0 = 不合并短句（恢复旧版拆分）；>0 时含标点 <= 该值则合并
+MIN_ITEM_CHARS = 4           # 兼容旧名
 
 
 @dataclass
@@ -54,10 +60,17 @@ class SubtitleGenerator:
     def __init__(self, char_duration_sec: float = 0.2, max_suggest_sec: float = 6.0,
                  merge_threshold: int = DEFAULT_MERGE_THRESHOLD):
         self.char_duration_sec = char_duration_sec
-        # 兼容旧调用保留；新规则不再按最长秒数拆条
+        # 每行建议最长秒数：没标点的超长片段按它折算软边界，超过 MAX_CUT_LEN 兜底硬切
         self.max_suggest_sec = max_suggest_sec
-        # 短句合并阈值（含标点；<= 该值合并，0 关闭合并）
+        # 短句合并阈值（含标点；<= 该值合并，0 关闭合并——默认 0，与旧版拆分一致）
         self.merge_threshold = max(0, int(merge_threshold))
+
+    @property
+    def _max_chars(self) -> int:
+        try:
+            return max(1, int(self.max_suggest_sec / self.char_duration_sec))
+        except Exception:
+            return 30
 
     def generate(self, full_text: str, role_list: Sequence[str],
                  default_role: Optional[str] = None,
@@ -65,24 +78,25 @@ class SubtitleGenerator:
                  preprocess: bool = True) -> GenerateResult:
         """生成 SRT 字幕文本"""
         if preprocess:
-            # 去掉 Markdown 粗体；引号去掉但保留原标点（问号/感叹号不再降级成句号）
-            full_text = (full_text.replace("**", "")
-                         .replace("。”", "。").replace("？”", "？")
-                         .replace("！”", "！").replace("：”", "："))
+            # 去掉 Markdown 粗体；引号/问号/感叹号原样保留（连续符号整体归前一条）
+            full_text = full_text.replace("**", "")
 
         dialogs = self._parse_dialog_role(full_text, role_list, default_role)
         if not dialogs:
             return GenerateResult(srt_text="", item_count=0, total_duration=0.0, roles=[])
 
-        # 1) 展开为 (角色, 单句) 流；2) 合并过短句
+        # 1) 按标点拆条 + 超长兜底切分；2) 可选短句合并（默认关闭）
         seq: List[Tuple[Optional[str], str]] = []
         for dialog in dialogs:
-            pure = re.sub(r"\s+", "", dialog.text.strip())
+            pure = self._normalize_spaces(dialog.text.strip())
             if not pure:
                 continue
             for sentence in self._split_sentences(pure):
-                seq.append((dialog.role, sentence))
-        seq = self._merge_short(seq, self.merge_threshold)
+                for chunk in self._split_long(sentence):
+                    if chunk:
+                        seq.append((dialog.role, chunk))
+        if self.merge_threshold > 0:
+            seq = self._merge_short(seq, self.merge_threshold)
 
         items: List[_SubtitleItem] = []
         current_time = start_offset_sec
@@ -109,19 +123,68 @@ class SubtitleGenerator:
     # ---------- 切分 ----------
 
     @staticmethod
-    def _split_sentences(text: str) -> List[str]:
-        """在 `，。；？` 处拆句；紧跟其后的连续标点/闭合引号整体归前一句。"""
+    def _normalize_spaces(text: str) -> str:
+        """压缩空白：中文/标点附近的空白去掉（旧版行为）；英文单词之间保留一个空格，
+        避免英文句子被粘成一团。"""
+        t = re.sub(r"\s+", " ", text).strip()
+        if " " not in t:
+            return t
+        out: List[str] = []
+        n = len(t)
+        for i, ch in enumerate(t):
+            if ch == " ":
+                prev = t[i - 1] if i > 0 else ""
+                nxt = t[i + 1] if i + 1 < n else ""
+                if prev.isascii() and prev.isalnum() and nxt.isascii() and nxt.isalnum():
+                    out.append(" ")
+            else:
+                out.append(ch)
+        return "".join(out)
+
+    @staticmethod
+    def _is_break_at(text: str, i: int) -> bool:
+        """下标 i 处是否为断句标点（半角 . , 在小数/千分位数字中不算）。"""
+        ch = text[i]
+        if ch in _BREAK_PUNCT:
+            return True
+        if ch in (".", ","):
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 1] if i + 1 < len(text) else ""
+            if prev.isdigit() and nxt.isdigit():
+                return False
+            return True
+        return False
+
+    @classmethod
+    def _split_sentences(cls, text: str) -> List[str]:
+        """在 `，。；？！`（含半角 `, . ; ? !` / 省略号）处拆条；
+        紧跟其后的连续标点/闭合引号/括号整体归前一条。
+        半角双引号按出现顺序配对：闭合引号并入前一条，开引号留给下一条（如 `He said, "Hi."`）。"""
         result: List[str] = []
         buf: List[str] = []
         i, n = 0, len(text)
+        in_ascii_quote = False
         while i < n:
             ch = text[i]
             buf.append(ch)
+            if ch == '"':
+                in_ascii_quote = not in_ascii_quote
+            is_break = cls._is_break_at(text, i)
             i += 1
-            if ch in _BREAK_PUNCT:
-                while i < n and text[i] in _TRAIL_PUNCT:
-                    buf.append(text[i])
-                    i += 1
+            if is_break:
+                while i < n:
+                    c = text[i]
+                    if c == '"':
+                        if not in_ascii_quote:
+                            break
+                        buf.append(c)
+                        i += 1
+                        in_ascii_quote = False
+                    elif c in _TRAIL_PUNCT:
+                        buf.append(c)
+                        i += 1
+                    else:
+                        break
                 seg = "".join(buf)
                 if seg:
                     result.append(seg)
@@ -130,6 +193,46 @@ class SubtitleGenerator:
         if tail:
             result.append(tail)
         return result
+
+    def _split_long(self, block: str) -> List[str]:
+        """旧版二级切分：片段超过建议行宽时，优先在软标点（：、:、，等）处断开；
+        向前/向后都找不到软标点时按 MAX_CUT_LEN（50 字）兜底硬切，保证不会整段并成一条。"""
+        soft = ("，", "：", "？", "、", ",", ":", "?", ";", "；")
+        max_chars = self._max_chars
+        hard_cut = max(MAX_CUT_LEN, max_chars)
+        chunks: List[str] = []
+        start = 0
+        total = len(block)
+        while start < total:
+            boundary = start + max_chars
+            if boundary >= total:
+                chunks.append(block[start:])
+                break
+            # 从边界往回找最近软标点
+            split_idx = -1
+            for i in range(min(boundary, total - 1), start, -1):
+                if block[i] in soft:
+                    split_idx = i
+                    break
+            if split_idx > start:
+                chunks.append(block[start:split_idx + 1])
+                start = split_idx + 1
+                continue
+            # 向后找（最多到 hard_cut）
+            limit = min(start + hard_cut, total - 1)
+            fwd = -1
+            for i in range(boundary + 1, limit + 1):
+                if block[i] in soft:
+                    fwd = i
+                    break
+            if fwd > start:
+                chunks.append(block[start:fwd + 1])
+                start = fwd + 1
+            else:
+                end = min(start + hard_cut, total)
+                chunks.append(block[start:end])
+                start = end
+        return chunks
 
     @staticmethod
     def _merge_short(seq: List[Tuple[Optional[str], str]],

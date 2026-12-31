@@ -16,10 +16,15 @@ decoder.py - 状态化解码器封装 (Decoder)
 """
 import os
 os.environ["OMP_NUM_THREADS"] = "4"
+import threading
 import time
 from typing import Optional, Union
 import numpy as np
 from . import logger
+
+# DirectML 的多个 InferenceSession 并发 Run 会触发原生层崩溃 (EXIT=139)，
+# 进程内多引擎并发时用全局锁把 DML 的 sess.run 串行化；talker (Vulkan) 仍并行。
+_DML_RUN_LOCK = threading.RLock()
 
 class StatefulDecoder:
     """
@@ -221,7 +226,11 @@ class StatefulDecoder:
             feed[f"past_value_{i}"] = state.kv_cache[2*i + 1]
         
         # 执行推理
-        outputs = self.sess.run(self.output_names, feed)
+        if self.active_provider == 'DmlExecutionProvider':
+            with _DML_RUN_LOCK:
+                outputs = self.sess.run(self.output_names, feed)
+        else:
+            outputs = self.sess.run(self.output_names, feed)
         
         # 解包输出
         final_wav = outputs[0]        # [1, num_samples]

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -23,9 +24,13 @@ class PlayItem:
     path: str
     index: Optional[int] = None
     duration_hint: float = 0.0
+    title: str = ""            # 自定义显示名（为空时退回 #index / 文件名）
+    manual: bool = False       # True = 手动点播（不受自动播放开关影响）
 
     @property
     def label(self) -> str:
+        if self.title:
+            return self.title
         return f"#{self.index}" if self.index is not None else self.path.rsplit("\\", 1)[-1]
 
 
@@ -41,6 +46,7 @@ class WavQueuePlayer:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stream = None
+        self._stop_ev: Optional[threading.Event] = None
         self._current: Optional[PlayItem] = None
         self._played = 0
         self._on_log = on_log
@@ -87,6 +93,7 @@ class WavQueuePlayer:
             data[:fade] *= ramp
             data[-fade:] *= ramp[::-1]
         done = threading.Event()
+        stop_ev = threading.Event()
         written = [0]
 
         def _callback(outdata, frames, time_info, status):
@@ -106,16 +113,27 @@ class WavQueuePlayer:
         )
         with self._lock:
             self._stream = stream
+            self._stop_ev = stop_ev
         try:
             stream.start()
             # 超时兜底：防止设备异常导致永久卡住；正常情况由 finished_callback 唤醒。
+            # 同时每 50ms 检查 stop_ev：被手动点播/停止抢占时立即切走，不等设备回调。
             # paComplete 会额外排空设备缓冲（约 0.2s），超时留足余量。
             timeout = max(6.0, expected * 2 + 4.0)
-            finished = done.wait(timeout)
+            deadline = time.monotonic() + timeout
+            finished = False
+            while True:
+                if done.wait(0.05):
+                    finished = True
+                    break
+                if stop_ev.is_set() or time.monotonic() >= deadline:
+                    break
             with self._lock:
                 self._played += 1
             played_sec = written[0] / sr
-            if not finished:
+            if stop_ev.is_set():
+                self._log(f"[播放队列] {item.label} 已中断（{played_sec:.2f}s/{expected:.2f}s）。")
+            elif not finished:
                 self._log(f"[播放队列] {item.label} 播放超时（{played_sec:.2f}s/{expected:.2f}s），切下一条。")
             elif played_sec + 0.05 < expected:
                 self._log(f"[播放队列] {item.label} 播放被中断（{played_sec:.2f}s/{expected:.2f}s）。")
@@ -126,6 +144,7 @@ class WavQueuePlayer:
         finally:
             with self._lock:
                 self._stream = None
+                self._stop_ev = None
             # 自然播完时 finished_callback 已触发，close() 即可；
             # 只有外部强制停止才需要 stop()，避免再次截断尾音。
             try:
@@ -145,7 +164,9 @@ class WavQueuePlayer:
                 item = self._q.get(timeout=0.2)
             except queue.Empty:
                 continue
-            if item is None or not self._enabled.is_set():
+            if item is None:
+                continue
+            if (not item.manual) and not self._enabled.is_set():
                 continue
             with self._lock:
                 self._current = item
@@ -203,11 +224,47 @@ class WavQueuePlayer:
                 except queue.Empty:
                     break
 
+    def _interrupt_current(self) -> None:
+        """立刻打断当前播放并清空待播队列（供手动点播抢占使用）。"""
+        self.clear_queue()
+        with self._lock:
+            stream = self._stream
+            ev = self._stop_ev
+        if ev is not None:
+            ev.set()
+        if stream is not None:
+            for name in ("abort", "stop", "close"):
+                fn = getattr(stream, name, None)
+                if fn is None:
+                    continue
+                try:
+                    fn()
+                except Exception:
+                    pass
+
+    def play_files(self, items) -> None:
+        """抢占式播放：取消当前播放与待播队列，然后按顺序播放给定音频。
+
+        items: [(path, label), ...]；均为手动点播（不受自动播放开关影响）。
+        """
+        items = [(str(p), str(t or "")) for p, t in items if p]
+        if not items:
+            return
+        self._interrupt_current()
+        self.start()
+        with self._lock:
+            for path, title in items:
+                self._q.put(PlayItem(path=path, title=title, manual=True))
+        self._log(f"[播放队列] 开始播放 {len(items)} 段：{items[0][1] or items[0][0]}")
+
     def stop_playback(self) -> None:
         """立即停止当前正在播放的音频并清空队列（可重复调用）。"""
         self.clear_queue()
         with self._lock:
             stream = self._stream
+            ev = self._stop_ev
+        if ev is not None:
+            ev.set()
         if stream is not None:
             for name in ("stop", "close"):
                 fn = getattr(stream, name, None)

@@ -17,7 +17,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
@@ -36,10 +38,33 @@ os.environ.setdefault("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "0")
 _VOICE_CACHE: "OrderedDict[Tuple[str, float, str], object]" = OrderedDict()
 _VOICE_CACHE_MAX = 16
 
-_engine = None
-_engine_lock = threading.Lock()
-_engine_model_dir: Optional[str] = None  # 当前引擎使用的模型目录，切换时自动重建
-_engine_talker: Optional[str] = None     # 当前引擎使用的 talker GGUF 文件名
+# ── 引擎池（多实例并发）───────────────────────────────────────────────
+# 每个槽位持有独立的 TTSEngine（自己的 llama 上下文与 ONNX 会话）与独立音色缓存；
+# 不同槽位可真正并行推理，同一槽位由 slot.lock 串行。槽位数由设置「并发引擎数」控制，
+# 首个任务只用 0 号槽位，出现并发需求时按需懒加载更多槽位（避免无谓占用显存）。
+_DEFAULT_POOL_SIZE = 2
+_MAX_POOL_SIZE = 4
+
+
+class EngineSlot:
+    """引擎池中的一个槽位。"""
+
+    def __init__(self, index: int):
+        self.index = index
+        self.engine = None
+        self.spec: Optional[tuple] = None
+        self.busy = False
+        self.voice_cache: "OrderedDict[Tuple[str, float, str], object]" = OrderedDict()
+        self.lock = threading.RLock()
+        self.last_used = 0
+
+
+_pool_cond = threading.Condition(threading.RLock())
+_slots: list = []
+_pool_spec: Optional[tuple] = None
+_pool_size: int = _DEFAULT_POOL_SIZE
+_load_lock = threading.Lock()
+_round_robin = 0
 
 # Talker 量化默认优先级：保持 q5_k 为默认，用户放入 q8_0 等其他量化后可在设置里下拉切换
 DEFAULT_TALKER_GGUF = "qwen3_tts_talker.q5_k.gguf"
@@ -192,16 +217,22 @@ def _clear_workers_file() -> None:
 
 
 def _record_workers() -> None:
-    """记录当前引擎的解码/播放子进程 PID，供崩溃后下次启动清理"""
+    """记录引擎池中各引擎的解码/播放子进程 PID，供崩溃后下次启动清理"""
     global _workers_atexit_registered
     try:
-        dec = getattr(_engine, "decoder", None)
+        with _pool_cond:
+            engines = [st.engine for st in _slots if st.engine is not None]
         pids = []
-        for attr in ("decoder_proc", "play_proc"):
-            pid = getattr(getattr(dec, attr, None), "pid", None)
-            if pid:
-                pids.append(int(pid))
+        for eng in engines:
+            dec = getattr(eng, "decoder", None)
+            for attr in ("decoder_proc", "play_proc"):
+                pid = getattr(getattr(dec, attr, None), "pid", None)
+                if pid:
+                    p = int(pid)
+                    if p not in pids:
+                        pids.append(p)
         if not pids:
+            _clear_workers_file()
             return
         _WORKERS_FILE.parent.mkdir(parents=True, exist_ok=True)
         _WORKERS_FILE.write_text(
@@ -308,107 +339,275 @@ def _normalize_ref_audio(path: str,
         return path
 
 
+
+def _normalize_spec(model_dir: Optional[str] = None,
+                    onnx_provider: Optional[str] = None,
+                    predictor_use_gpu: Optional[bool] = None,
+                    talker_gguf: Optional[str] = None) -> tuple:
+    """构造/补全引擎规格 (model_dir, onnx_provider, predictor_use_gpu, talker)。"""
+    with _pool_cond:
+        cur = _pool_spec
+    md = str(model_dir or (cur[0] if cur else "model-base"))
+    onnx = str(onnx_provider or (cur[1] if cur else "DML"))
+    pgpu = bool(cur[2]) if (predictor_use_gpu is None and cur) else (
+        True if predictor_use_gpu is None else bool(predictor_use_gpu))
+    tk = (cur[3] if cur else None) if talker_gguf is None else (talker_gguf or None)
+    talker = resolve_talker_gguf(md, tk)
+    return (md, onnx, pgpu, talker)
+
+
+def configure_pool(size: Optional[int] = None,
+                   model_dir: Optional[str] = None,
+                   onnx_provider: Optional[str] = None,
+                   predictor_use_gpu: Optional[bool] = None,
+                   talker_gguf: Optional[str] = None) -> dict:
+    """配置引擎池（槽位数 / 模型规格）。
+
+    - 规格变化时不打断正在运行的槽位：空闲槽位在下次使用前重建，运行中的槽位
+      等当前任务结束归还时自动退役，新任务按新规格加载。
+    - 池缩容时回收空闲的多余槽位。
+    """
+    global _pool_size, _pool_spec
+    spec = _normalize_spec(model_dir, onnx_provider, predictor_use_gpu, talker_gguf)
+    with _pool_cond:
+        if size is not None:
+            _pool_size = max(1, min(_MAX_POOL_SIZE, int(size)))
+        changed = (_pool_spec is not None and _pool_spec != spec)
+        _pool_spec = spec
+        drop = []
+        while len(_slots) > _pool_size:
+            pick = None
+            for i in range(len(_slots) - 1, -1, -1):
+                if not _slots[i].busy:
+                    pick = i
+                    break
+            if pick is None:
+                break
+            drop.append(_slots.pop(pick))
+        _pool_cond.notify_all()
+    for st in drop:
+        _shutdown_slot(st)
+    if changed:
+        logger.info(f"[Bridge] 引擎池规格变更：{spec}（并发槽位 {_pool_size}）")
+    return pool_status()
+
+
+def pool_status() -> dict:
+    """引擎池状态：{size, loaded, busy, slots, spec}"""
+    with _pool_cond:
+        size = _pool_size
+        loaded = sum(1 for st in _slots if st.engine is not None
+                     and getattr(st.engine, "ready", False))
+        busy = sum(1 for st in _slots if st.busy)
+        spec = _pool_spec
+        nslots = len(_slots)
+    return {"size": size, "loaded": loaded, "busy": busy,
+            "slots": nslots, "spec": spec}
+
+
+def _ensure_slot_loaded(slot: EngineSlot, spec: tuple):
+    """在 slot.lock 保护下加载/复用该槽位的引擎（全局串行加载，避免同时抢占显存）。"""
+    if (slot.engine is not None and slot.spec == spec
+            and getattr(slot.engine, "ready", False)):
+        return slot.engine
+    if slot.engine is not None:
+        try:
+            slot.engine.shutdown()
+        except Exception:
+            pass
+        slot.engine = None
+        slot.spec = None
+        slot.voice_cache.clear()
+    model_dir, onnx_provider, predictor_use_gpu, talker = spec
+    with _load_lock:
+        if (slot.engine is not None and slot.spec == spec
+                and getattr(slot.engine, "ready", False)):
+            return slot.engine
+        cleanup_stale_workers()
+        from qwen3_tts_gguf.inference.engine import TTSEngine
+        logger.info(f"[Bridge] 引擎池加载 {slot.index + 1} 号槽位: model_dir={model_dir}, "
+                    f"talker={talker}, onnx={onnx_provider}")
+        engine = TTSEngine(
+            model_dir=model_dir,
+            onnx_provider=onnx_provider,
+            llm_use_gpu=True,
+            verbose=False,
+            subprocess_decoder=False,
+            predictor_use_gpu=predictor_use_gpu,
+            talker_gguf=talker,
+        )
+        if not engine:
+            raise RuntimeError("引擎加载失败，请检查模型目录")
+        slot.engine = engine
+        slot.spec = spec
+        slot.voice_cache.clear()
+        _record_workers()
+        return engine
+
+
+def _shutdown_slot(slot: EngineSlot) -> None:
+    with slot.lock:
+        try:
+            if slot.engine is not None:
+                slot.engine.shutdown()
+        except Exception:
+            pass
+        slot.engine = None
+        slot.spec = None
+        slot.voice_cache.clear()
+    _record_workers()
+
+
+def _checkout_slot(spec: tuple) -> EngineSlot:
+    """取一个空闲槽位：优先复用已加载且规格匹配的热槽位；不足则懒创建；
+    达到并发上限且全忙时等待。"""
+    global _round_robin
+    with _pool_cond:
+        while True:
+            n = len(_slots)
+            order = [(i + _round_robin) % n for i in range(n)] if n else []
+            warm = [i for i in order
+                    if not _slots[i].busy and _slots[i].engine is not None
+                    and _slots[i].spec == spec
+                    and getattr(_slots[i].engine, "ready", False)]
+            if warm:
+                slot = _slots[warm[0]]
+                slot.busy = True
+                _round_robin += 1
+                slot.last_used = _round_robin
+                return slot
+            if len(_slots) < _pool_size:
+                slot = EngineSlot(len(_slots))
+                slot.busy = True
+                _slots.append(slot)
+                _round_robin += 1
+                slot.last_used = _round_robin
+                return slot
+            free = [i for i in order if not _slots[i].busy]
+            if free:
+                slot = _slots[free[0]]
+                slot.busy = True
+                _round_robin += 1
+                slot.last_used = _round_robin
+                return slot
+            _pool_cond.wait(timeout=0.2)
+
+
+def _checkin_slot(slot: EngineSlot) -> None:
+    retire = False
+    with _pool_cond:
+        slot.busy = False
+        if slot not in _slots or _pool_spec is None or slot.spec != _pool_spec:
+            if slot in _slots:
+                _slots.remove(slot)
+            retire = True
+        _pool_cond.notify_all()
+    if retire:
+        _shutdown_slot(slot)
+
+
+@contextmanager
+def engine_slot(model_dir: Optional[str] = None,
+                onnx_provider: Optional[str] = None,
+                predictor_use_gpu: Optional[bool] = None,
+                talker_gguf: Optional[str] = None):
+    """独占借用一个引擎槽位：`with engine_slot() as (slot, engine): ...`。"""
+    global _pool_spec
+    spec = _normalize_spec(model_dir, onnx_provider, predictor_use_gpu, talker_gguf)
+    with _pool_cond:
+        if _pool_spec != spec:
+            _pool_spec = spec
+    slot = _checkout_slot(spec)
+    try:
+        with slot.lock:
+            engine = _ensure_slot_loaded(slot, spec)
+            yield slot, engine
+    finally:
+        _checkin_slot(slot)
+
+
+def preload_engines(count: Optional[int] = None) -> int:
+    """预加载引擎槽位（阻塞；供「加载模型」与配音启动预热用），返回已就绪槽位数。"""
+    spec = _normalize_spec()
+    n = _pool_size if count is None else max(1, min(int(count), _pool_size))
+    with _pool_cond:
+        while len(_slots) < n:
+            _slots.append(EngineSlot(len(_slots)))
+        targets = list(_slots[:n])
+    loaded = 0
+    for slot in targets:
+        with _pool_cond:
+            while slot.busy and slot in _slots:
+                _pool_cond.wait(0.1)
+            if slot not in _slots:
+                continue
+        with slot.lock:
+            if slot not in _slots:
+                continue
+            _ensure_slot_loaded(slot, spec)
+            loaded += 1
+    return loaded
+
+
 def get_engine(model_dir: Optional[str] = None,
                onnx_provider: str = "DML",
                predictor_use_gpu: bool = True,
                talker_gguf: Optional[str] = None):
-    """获取（或首次创建）常驻引擎。
-    - model_dir=None（默认）：复用当前引擎；若尚无引擎则回退到 "model-base"。
-      内部调用（get_voice/synthesize）用此模式，避免误触发目录重建。
-    - model_dir=<路径>：显式指定，若与当前实例不同则关闭旧引擎并按新目录重建。
-    - talker_gguf：Talker GGUF 文件名或绝对路径；切换量化时也会重建引擎并清音色缓存。
-    """
-    global _engine, _engine_model_dir, _engine_talker
-    with _engine_lock:
-        # 复用模式：已有可用引擎直接返回，不做目录检查
-        if model_dir is None and _engine is not None and _engine.ready:
-            return _engine
-        model_dir = str(model_dir or "model-base")
-        talker = resolve_talker_gguf(model_dir, talker_gguf)
-        # 模型目录 / Talker 量化切换：释放旧引擎（音色缓存也要清，锚点绑定旧模型）
-        if _engine is not None and (_engine_model_dir != model_dir or _engine_talker != talker):
-            logger.info(f"[Bridge] 引擎配置变更 model_dir {_engine_model_dir} -> {model_dir}, "
-                        f"talker {_engine_talker} -> {talker}，重建引擎")
-            try:
-                _engine.shutdown()
-            except Exception:
-                pass
-            _engine = None
-            _VOICE_CACHE.clear()
-            _engine_model_dir = None
-            _engine_talker = None
-        if _engine is None or not _engine.ready:
-            # 上次崩溃可能留下占显存的解码子进程，加载新引擎前先清理
-            cleanup_stale_workers()
-            from qwen3_tts_gguf.inference.engine import TTSEngine
-            logger.info(f"[Bridge] 加载引擎: model_dir={model_dir}, talker={talker}, "
-                        f"onnx={onnx_provider}")
-            # 进程内解码（官方 GUI 同款 subprocess_decoder=False）：
-            # 子进程解码在 Windows 上由 multiprocessing spawn 拉起 worker，
-            # 无控制台的 GUI 进程 spawn 时会不断弹出黑色命令行窗口；改为主进程
-            # 内 LocalDecoder 后既无窗口闪烁，也少了 IPC 开销和残留解码子进程。
-            _engine = TTSEngine(
-                model_dir=model_dir,
-                onnx_provider=onnx_provider,
-                llm_use_gpu=True,
-                verbose=False,
-                subprocess_decoder=False,
-                predictor_use_gpu=predictor_use_gpu,
-                talker_gguf=talker,
-            )
-            if not _engine:
-                raise RuntimeError("引擎加载失败，请检查模型目录")
-            _engine_model_dir = model_dir
-            _engine_talker = talker
-            _record_workers()
-        return _engine
+    """兼容旧接口：返回 0 号槽位的引擎。
+    - 显式传 model_dir：按该规格配置引擎池并确保 0 号槽位加载好；
+    - 不传：沿用当前池规格。新代码请改用 engine_slot()/synthesize()。"""
+    if model_dir is not None:
+        configure_pool(model_dir=model_dir, onnx_provider=onnx_provider,
+                       predictor_use_gpu=predictor_use_gpu, talker_gguf=talker_gguf)
+    spec = _normalize_spec()
+    with _pool_cond:
+        if not _slots:
+            _slots.append(EngineSlot(0))
+        slot = _slots[0]
+    with slot.lock:
+        return _ensure_slot_loaded(slot, spec)
 
 
 def is_loaded() -> bool:
-    """查询引擎是否已加载并就绪（供 GUI 加载/卸载按钮状态同步）。"""
-    with _engine_lock:
-        return bool(_engine is not None and getattr(_engine, "ready", False))
+    """引擎池中是否已有就绪的引擎实例。"""
+    return pool_status()["loaded"] > 0
 
 
 def shutdown_engine() -> None:
-    global _engine, _engine_model_dir, _engine_talker
-    with _engine_lock:
-        if _engine is not None:
-            try:
-                _engine.shutdown()
-            except Exception:
-                pass
-            _engine = None
-        _engine_model_dir = None
-        _engine_talker = None
-        _VOICE_CACHE.clear()
+    """卸载全部引擎并释放显存。"""
+    global _pool_spec
+    with _pool_cond:
+        slots = list(_slots)
+        _slots.clear()
+        _pool_spec = None
+        deadline = time.time() + 8.0
+        while any(st.busy for st in slots) and time.time() < deadline:
+            _pool_cond.wait(0.1)
+    for st in slots:
+        _shutdown_slot(st)
     _clear_workers_file()
 
 
 def current_talker() -> Optional[str]:
     """当前已加载引擎使用的 talker GGUF 文件名（未加载返回 None）"""
-    with _engine_lock:
-        return _engine_talker if (_engine is not None and _engine.ready) else None
+    st = pool_status()
+    spec = st.get("spec")
+    return spec[3] if (st["loaded"] > 0 and spec) else None
 
 
-def get_voice(ref_audio_path: str, prompt_text: str,
-              on_log: Optional[Callable[[str], None]] = None):
-    """取出（或首次构建）音色锚点，带进程内缓存。
-    构建音色锚点包含 CodecEncoder/SpeakerEncoder 编码 + 一次预解码，约 430ms/次，
-    缓存命中时几乎零成本。首次使用时会先把参考音频规范化为 24k 单声道、<=8 秒。"""
+def _get_voice_on(slot: EngineSlot, engine, ref_audio_path: str, prompt_text: str,
+                  on_log: Optional[Callable[[str], None]] = None):
+    """在指定槽位上取出（或构建）音色锚点（调用方需持有 slot 独占权）。"""
     use_path = _normalize_ref_audio(ref_audio_path, on_log=on_log)
     try:
         mtime = os.path.getmtime(use_path)
     except OSError:
         return None
     key = (os.path.abspath(use_path), mtime, prompt_text or "")
-
-    hit = _VOICE_CACHE.get(key)
+    hit = slot.voice_cache.get(key)
     if hit is not None:
-        _VOICE_CACHE.move_to_end(key)
+        slot.voice_cache.move_to_end(key)
         return hit
-
-    engine = get_engine()
     tmp = engine.create_stream()
     if tmp is None:
         return None
@@ -418,11 +617,17 @@ def get_voice(ref_audio_path: str, prompt_text: str,
         tmp.shutdown()
     if not res:
         return None
-
-    _VOICE_CACHE[key] = res
-    while len(_VOICE_CACHE) > _VOICE_CACHE_MAX:
-        _VOICE_CACHE.popitem(last=False)
+    slot.voice_cache[key] = res
+    while len(slot.voice_cache) > _VOICE_CACHE_MAX:
+        slot.voice_cache.popitem(last=False)
     return res
+
+
+def get_voice(ref_audio_path: str, prompt_text: str,
+              on_log: Optional[Callable[[str], None]] = None):
+    """兼容旧接口：临时借用一个槽位构建/读取音色锚点。"""
+    with engine_slot() as (slot, engine):
+        return _get_voice_on(slot, engine, ref_audio_path, prompt_text, on_log=on_log)
 
 
 # 引擎的 max_steps 上限（TTSConfig.max_steps=300），生成到这个帧数说明没采到 EOS
@@ -453,13 +658,34 @@ def synthesize(text: str,
                sub_seed: Optional[int] = None,
                max_retries: int = 4,
                on_log: Optional[Callable[[str], None]] = None):
-    """合成一段音频，返回 TTSResult（.audio 为 numpy float32, .sample_rate 为采样率）。
+    """合成一段音频（线程安全）：从引擎池借一个独占槽位完成推理，多槽位可真正并行。"""
+    with engine_slot() as (slot, engine):
+        return _synthesize_on(
+            engine, slot, text=text, ref_audio_path=ref_audio_path,
+            prompt_text=prompt_text, language=language, temperature=temperature,
+            top_k=top_k, top_p=top_p, min_p=min_p, sub_temperature=sub_temperature,
+            seed=seed, sub_seed=sub_seed, max_retries=max_retries, on_log=on_log)
+
+
+def _synthesize_on(engine, slot: EngineSlot,
+                   text: str,
+                   ref_audio_path: str,
+                   prompt_text: str,
+                   language: str = "chinese",
+                   temperature: float = 0.8,
+                   top_k: int = 50,
+                   top_p: float = 1.0,
+                   min_p: float = 0.0,
+                   sub_temperature: float = 0.8,
+                   seed: Optional[int] = None,
+                   sub_seed: Optional[int] = None,
+                   max_retries: int = 4,
+                   on_log: Optional[Callable[[str], None]] = None):
+    """在已独占的 (engine, slot) 上合成一段音频，返回 TTSResult（失败返回 None）。
 
     针对引擎偶发的「无限生成」bug（生成到 max_steps=300 帧 ≈ 24 秒仍不收敛）：
     检测到卡死时自动微调温度 + 换种子重试，直到正常结束或用尽重试次数。
-    这与用户经验一致——微调温度即可绕开。
-
-    失败返回 None。"""
+    """
     from qwen3_tts_gguf.inference.config import TTSConfig
 
     def _log(msg: str) -> None:
@@ -467,18 +693,16 @@ def synthesize(text: str,
             on_log(msg)
         logger.info(f"[Bridge] {msg}")
 
-    voice = get_voice(ref_audio_path, prompt_text, on_log=_log)
+    voice = _get_voice_on(slot, engine, ref_audio_path, prompt_text, on_log=_log)
     if voice is None:
         logger.error(f"[Bridge] 音色构建失败: {ref_audio_path}")
         return None
 
-    engine = get_engine()
     base_seed = seed if seed is not None else 42
     base_sub_seed = sub_seed if sub_seed is not None else 45
 
     last_result = None
     for attempt in range(max_retries + 1):
-        # 第 0 次用原参数；之后每次微调温度 + 换种子
         if attempt == 0:
             temp, s, ss = temperature, base_seed, base_sub_seed
         else:
@@ -508,13 +732,11 @@ def synthesize(text: str,
             last_result = result
             frames = _frames_of(result)
             if frames < _MAX_FRAMES:
-                # 正常结束
                 return result
             _log(f"本段生成卡死（{frames} 帧 = {frames / 12.5:.1f}s），准备重试")
         finally:
             stream.shutdown()
 
-    # 重试耗尽：如果最后一次仍然卡死，返回 None 让调用方跳过该条并记日志
     if last_result is not None and _frames_of(last_result) >= _MAX_FRAMES:
         if max_retries > 0:
             _log(f"已重试 {max_retries} 次仍卡死，本条跳过。建议：微调温度或换参考音频/补参考文本")
@@ -522,9 +744,42 @@ def synthesize(text: str,
     return last_result
 
 
+def voice_similarity(ref_audio_path: str, prompt_text: str, audio) -> Optional[float]:
+    """计算生成音频与角色锚点 spk_emb 的余弦相似度（与音色锚点在同一槽位内完成）。
+
+    返回 None 表示 speaker_encoder 不可用 / 锚点构建失败 / 计算异常（调用方跳过自检）。"""
+    import numpy as np
+    try:
+        with engine_slot() as (slot, engine):
+            enc = getattr(engine, "speaker_encoder", None)
+            if enc is None or audio is None:
+                return None
+            x = np.asarray(audio, dtype=np.float32).ravel()
+            if x.size == 0:
+                return None
+            anchor = _get_voice_on(slot, engine, ref_audio_path, prompt_text or "")
+            anchor_spk = getattr(anchor, "spk_emb", None) if anchor else None
+            if anchor_spk is None:
+                return None
+            emb = np.asarray(enc.encode_audio(x), dtype=np.float32).ravel()
+            ref = np.asarray(anchor_spk, dtype=np.float32).ravel()
+            return float(np.dot(emb, ref) /
+                         (np.linalg.norm(emb) * np.linalg.norm(ref) + 1e-9))
+    except Exception as e:
+        logger.warning(f"[Bridge] 音色相似度计算失败：{e}")
+        return None
+
+
 def save_result_wav(result, path: str) -> None:
-    """把 TTSResult 的音频落盘为 wav"""
+    """把 TTSResult 的音频落盘（按扩展名决定格式：.wav PCM16 / .flac 无损压缩）"""
+    import numpy as np
     import soundfile as sf
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(p), result.audio, result.sample_rate)
+    audio = np.asarray(result.audio, dtype=np.float32)
+    if audio.ndim > 1:
+        audio = audio.reshape(-1)
+    if p.suffix.lower() == ".flac":
+        sf.write(str(p), audio, int(result.sample_rate), format="FLAC", subtype="PCM_16")
+    else:
+        sf.write(str(p), audio, int(result.sample_rate), format="WAV", subtype="PCM_16")

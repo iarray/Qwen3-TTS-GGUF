@@ -47,12 +47,20 @@ def segment_dir_for(srt_path: str) -> Path:
     return RECORD_DIR / Path(srt_path).stem
 
 
-def segment_file(srt_path: str, index: int) -> Path:
-    return segment_dir_for(srt_path) / f"{index:04d}.wav"
+def segment_file(srt_path: str, index: int, ext: str = "wav") -> Path:
+    """分段音频路径；ext 可指定 wav / flac（音频质量设置）"""
+    e = str(ext or "wav").lower().lstrip(".")
+    if e not in ("wav", "flac"):
+        e = "wav"
+    return segment_dir_for(srt_path) / f"{index:04d}.{e}"
 
 
-def output_file_for(srt_path: str) -> Path:
-    return OUTPUT_DIR / (Path(srt_path).stem + ".wav")
+def output_file_for(srt_path: str, ext: str = "wav") -> Path:
+    """合成音频输出路径（按格式设置扩展名：wav / flac / mp3 / m4a）"""
+    e = str(ext or "wav").lower().lstrip(".")
+    if e not in ("wav", "flac", "mp3", "m4a"):
+        e = "wav"
+    return OUTPUT_DIR / (Path(srt_path).stem + "." + e)
 
 
 def mapping_file_for(srt_path: str) -> Path:

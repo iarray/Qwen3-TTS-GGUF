@@ -78,9 +78,27 @@ def merge(srt_path: str,
           silence_ms: int,
           gap_mode: str,
           log: Optional[Callable[[str], None]] = None,
+          on_issue: Optional[Callable[[str], None]] = None,
+          output_format: str = "wav",
+          output_bitrate: str = "192k",
           ) -> Tuple[str, str, int]:
-    """返回 (输出音频, 映射文件, 段数)"""
+    """返回 (输出音频, 映射文件, 段数)
+
+    output_format: 合成音频格式 wav / flac / mp3 / m4a（后三种经 ffmpeg 编码，
+    映射时间轴仍以无损拼接 wav 的整数样本数为准，并校验编码后成品时长）。
+    on_issue: 需要人工排查的异常事件回调（缺音频跳过、成品时长偏差过大等）。
+    """
     app_paths.ensure_dirs()
+
+    def _issue(msg: str, audio: Optional[str] = None,
+               index: Optional[int] = None) -> None:
+        if log:
+            log(f"⚠ {msg}")
+        if on_issue:
+            try:
+                on_issue(msg, audio=audio, index=index)
+            except TypeError:
+                on_issue(msg)
 
     item_by_index = {it.index: it for it in items}
 
@@ -90,8 +108,7 @@ def merge(srt_path: str,
     for idx, path in sorted(record.items()):
         p = Path(path)
         if not p.exists():
-            if log:
-                log(f"跳过第 {idx} 条：音频文件不存在 {path}")
+            _issue(f"跳过第 {idx} 条：音频文件不存在 {path}", index=idx)
             continue
         key = str(p.resolve())
         seg = seen_paths.get(key)
@@ -212,8 +229,15 @@ def merge(srt_path: str,
 
         list_file.write_text("\n".join(concat_lines), encoding="utf-8")
 
-        # ============ 4. 拼接 ============
-        output = app_paths.output_file_for(srt_path)
+        # ============ 4. 拼接（先拼成无损 wav，必要时再编码为目标格式） ============
+        fmt = str(output_format or "wav").lower()
+        if fmt not in ("wav", "flac", "mp3", "m4a"):
+            fmt = "wav"
+        bitrate = str(output_bitrate or "192k").lower()
+        if bitrate not in ("128k", "192k", "256k", "320k", "64k", "96k"):
+            bitrate = "192k"
+        concat_wav = work_dir / "merged.wav"
+        output = app_paths.output_file_for(srt_path, "wav") if fmt == "wav" else concat_wav
         audio_tools.run_ffmpeg(ffmpeg_path, [
             "-y", "-f", "concat", "-safe", "0",
             "-i", str(list_file),
@@ -253,11 +277,38 @@ def merge(srt_path: str,
                 log(f"时间轴核对：推算 {_sec(cursor)}s / 音频实测 {_sec(real_samples)}s / 差 {_sec(delta)}s"
                     + ("（完全一致）" if delta == 0 else "（已修正末行）"))
             if abs(delta) > SAMPLE_RATE / 10:
-                if log:
-                    log(f"⚠ 推算与实测偏差超过 100ms，请检查分段音频是否被外部修改过：{output}")
+                _issue(f"推算与实测偏差超过 100ms（推算 {_sec(cursor)}s / 实测 "
+                       f"{_sec(real_samples)}s），请检查分段音频是否被外部修改过：{output}",
+                       audio=str(output))
         else:
-            if log:
-                log(f"⚠ 无法读取成品音频时长，mapping 时间轴未校验：{output}")
+            _issue(f"无法读取成品音频时长，mapping 时间轴未校验：{output}",
+                   audio=str(output))
+
+        # ============ 5b. 有损/压缩格式编码（映射基于上面的无损 wav 样本数） ============
+        if fmt != "wav":
+            final_out = app_paths.output_file_for(srt_path, fmt)
+            enc_args = ["-y", "-i", str(output), "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE)]
+            if fmt == "flac":
+                enc_args += ["-c:a", "flac", "-compression_level", "5"]
+            elif fmt == "mp3":
+                enc_args += ["-c:a", "libmp3lame", "-b:a", bitrate]
+            else:  # m4a / aac
+                enc_args += ["-c:a", "aac", "-b:a", bitrate]
+            audio_tools.run_ffmpeg(ffmpeg_path, enc_args + [str(final_out)])
+            encoded_info = audio_tools.probe(ffmpeg_path, str(final_out), SAMPLE_RATE)
+            if encoded_info is None or encoded_info.samples_at_target <= 0:
+                _issue(f"合成音频已生成但无法读取编码后时长：{final_out}",
+                       audio=str(final_out))
+            else:
+                enc_sec = encoded_info.samples_at_target / SAMPLE_RATE
+                ref_sec = real_samples / SAMPLE_RATE if real_samples > 0 else cursor / SAMPLE_RATE
+                if abs(enc_sec - ref_sec) > 0.2:
+                    _issue(f"合成音频编码后时长偏差较大：{enc_sec:.2f}s / 无损 {ref_sec:.2f}s"
+                           f"（{final_out}）", audio=str(final_out))
+                if log:
+                    log(f"已按 {fmt.upper()} {bitrate if fmt in ('mp3', 'm4a') else '无损'} 编码："
+                        f"{final_out.name}（{final_out.stat().st_size / 1048576:.2f} MB）")
+            output = final_out
 
         # ============ 6. 输出三个时间轴文件 ============
         mapping_lines: List[str] = []
