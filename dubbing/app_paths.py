@@ -77,6 +77,11 @@ def rule_srt_for(srt_path: str) -> Path:
 
 # ---------- 视频合成（移植自 srt-video-merger）----------
 
+def video_plan_file_for(srt_path: str) -> Path:
+    """.vplan.json 切分计划（只记录切哪段源视频的哪个区间，不生成视频片段）"""
+    return RECORD_DIR / (Path(srt_path).name + ".vplan.json")
+
+
 def video_record_file_for(srt_path: str) -> Path:
     """.vrec 视频分段记录（与音频 .rec 分开，避免互相覆盖）"""
     return RECORD_DIR / (Path(srt_path).name + ".vrec")

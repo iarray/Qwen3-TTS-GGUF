@@ -1377,7 +1377,7 @@ class DubbingGUI:
                                         "长文本 → 多角色 SRT（按标点拆条 · 含敏感词检测）")
         self._build_gen_tab(gen_body)
         video_body = self._make_tool_page(self.video_page, "视频合成",
-                                          "角色字幕 → 分段视频 → 合并成片")
+                                          "角色字幕 → 切分计划 → 一次成片（不生成视频片段，按计划直接渲染）")
         self._build_video_tab(video_body)
         asr_body = self._make_tool_page(
             self.asr_page, "语音识别",
@@ -2354,7 +2354,7 @@ class DubbingGUI:
 
         row3 = tb.Frame(parent)
         row3.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        self.vseg_btn = tb.Button(row3, text="分段合成", width=10, bootstyle="success",
+        self.vseg_btn = tb.Button(row3, text="生成切分计划", width=12, bootstyle="success",
                                   command=self._video_segment)
         self.vseg_btn.pack(side=LEFT, padx=(0, 6))
         self.vmerge_btn = tb.Button(row3, text="合并视频", width=10, bootstyle="primary",
@@ -5435,23 +5435,23 @@ class DubbingGUI:
         cancel = threading.Event()
         self.video_cancel_event = cancel
         self._set_video_busy(True)
-        self.video_status_var.set("视频分段合成中…")
+        self.video_status_var.set("生成切分计划中…")
 
         def worker():
             try:
-                recs = video_merger.synthesize_segments(
+                plan = video_merger.plan_segments(
                     srt, items_snapshot, rows_snapshot, start, end, ffmpeg,
                     log=lambda m: self._ui_queue.put(("log", m)),
                     cancel_event=cancel,
                     on_progress=lambda cur, total, msg: self._ui_queue.put(
                         ("vprogress", (cur, total, msg))),
                 )
-                self._ui_queue.put(("video_seg_done", len(recs)))
+                self._ui_queue.put(("video_seg_done", len(plan.segments)))
             except InterruptedError:
                 self._ui_queue.put(("log", "视频合成已停止。"))
                 self._ui_queue.put(("video_seg_done", 0))
             except Exception as e:
-                self._ui_queue.put(("log", f"视频分段合成失败：{e}"))
+                self._ui_queue.put(("log", f"生成切分计划失败：{e}"))
                 self._ui_queue.put(("video_failed", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -5910,8 +5910,9 @@ class DubbingGUI:
         elif kind == "video_seg_done":
             self._set_video_busy(False)
             if payload:
-                self.video_status_var.set(f"分段合成完成（{payload} 段）")
-                self._log(f"视频分段合成完成：{payload} 段。点击『合并视频』生成完整视频。")
+                self.video_status_var.set(f"切分计划已生成（{payload} 段，无片段文件）")
+                self._log(f"切分计划已生成：{payload} 段（未写出任何视频片段）。"
+                          "点击『合并视频』按计划一次成片。")
             else:
                 self.video_status_var.set("已停止")
         elif kind == "ai_edit_done":

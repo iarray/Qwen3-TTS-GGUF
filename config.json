@@ -2,9 +2,9 @@
   "ffmpeg_path": "D:\\tools\\ffmpeg-9.0-essentials_build\\bin\\ffmpeg.exe",
   "model_dir": "model-base",
   "polyphone_dir": "D:/code/Qwen3-TTS-GGUF/models/g2pw",
-  "last_srt_path": "E:/新建文件夹/贝森特.srt",
-  "start_index": 11,
-  "end_index": 0,
+  "last_srt_path": "E:/新建文件夹/约翰.srt",
+  "start_index": 1,
+  "end_index": 1,
   "text_lang": "中文",
   "default_role_name": "男_中年",
   "strict_duration": false,
@@ -16,7 +16,7 @@
   "top_p": 1.0,
   "min_p": 0.0,
   "sub_temperature": 0.8,
-  "talker_gguf": "qwen3_tts_talker.q8_0.gguf",
+  "talker_gguf": "qwen3_tts_talker.q5_k.gguf",
   "voice_check_enabled": true,
   "voice_check_threshold": 0.965,
   "voice_check_max_retries": 3,
@@ -173,21 +173,37 @@
     }
   ],
   "role_settings": {
-    "主持人Maria": {
+    "主持人": {
       "enabled": true,
-      "name": "来都来了3"
+      "name": "女_燕外之意"
     },
-    "贝森特": {
+    "约翰": {
       "enabled": true,
-      "name": "男_六神磊磊1"
+      "name": "男_大老师"
+    },
+    "男主持": {
+      "enabled": true,
+      "name": "男_渊博"
     }
   },
-  "character_videos": {},
+  "character_videos": {
+    "主持人": {
+      "enabled": true,
+      "video_path": "D:/code/Qwen3-TTS-GGUF/output/ai_edit/videoplayback (1)/合集/spk0_合集.mp4"
+    },
+    "约翰": {
+      "enabled": true,
+      "video_path": "D:/code/Qwen3-TTS-GGUF/output/ai_edit/videoplayback (1)/合集/spk1_合集.mp4"
+    },
+    "男主持": {
+      "enabled": true,
+      "video_path": "D:/code/Qwen3-TTS-GGUF/output/ai_edit/videoplayback (1)/合集/spk2_合集.mp4"
+    }
+  },
   "open_srt_paths": [
-    "E:/book/剑桥中国史/13.srt",
-    "E:/新建文件夹/贝森特.srt"
+    "E:/新建文件夹/约翰.srt"
   ],
-  "playback_srt_path": "E:/新建文件夹/贝森特.srt",
+  "playback_srt_path": "E:/新建文件夹/约翰.srt",
   "file_projects": {
     "e:\\book\\剑桥中国史\\5.srt": {
       "text_lang": "中文",
@@ -460,6 +476,112 @@
           "name": "男_六神磊磊1"
         }
       }
+    },
+    "e:\\新建文件夹\\赫德森.srt": {
+      "text_lang": "中文",
+      "start_index": 735,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "赫德森": {
+          "enabled": true,
+          "name": "男_中年"
+        },
+        "主持人": {
+          "enabled": true,
+          "name": "男_陶诺"
+        }
+      }
+    },
+    "e:\\新建文件夹\\完蛋.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "Adam": {
+          "enabled": true,
+          "name": "男_大老师"
+        },
+        "Dave": {
+          "enabled": true,
+          "name": "男_渊博"
+        }
+      }
+    },
+    "e:\\新建文件夹\\金融.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_大老师"
+        }
+      }
+    },
+    "e:\\新建文件夹\\硅谷.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 0,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "默认": {
+          "enabled": true,
+          "name": "男_大老师"
+        }
+      }
+    },
+    "e:\\新建文件夹\\约翰.srt": {
+      "text_lang": "中文",
+      "start_index": 1,
+      "end_index": 1,
+      "default_role_name": "男_中年",
+      "strict_duration": false,
+      "max_speed_factor": 2.0,
+      "silence_ms": 10,
+      "gap_mode": "MinGap",
+      "short_merge_enabled": true,
+      "short_merge_chars": 5,
+      "role_settings": {
+        "主持人": {
+          "enabled": true,
+          "name": "女_燕外之意"
+        },
+        "约翰": {
+          "enabled": true,
+          "name": "男_大老师"
+        },
+        "男主持": {
+          "enabled": true,
+          "name": "男_渊博"
+        }
+      }
     }
   },
   "audio_segment_format": "flac",
@@ -470,23 +592,23 @@
   "video_watermark_enabled": true,
   "video_watermark_text": "有猫译\n视频仅供学习参考\n观点仅代表嘉宾\n不代表本人",
   "video_watermark_show_date": true,
-  "video_watermark_date": "2026.12.30",
+  "video_watermark_date": "2026.10.31",
   "video_watermark_align": "right",
   "ai_edit_asr_dir": "",
-  "ai_edit_clip_min": 60.0,
-  "ai_edit_clip_max": 300.0,
+  "ai_edit_clip_min": 10.0,
+  "ai_edit_clip_max": 600.0,
   "ai_edit_filter_ads": true,
   "ai_edit_use_llm": false,
   "ai_edit_llm_model": "",
-  "ai_edit_mode": "vision",
+  "ai_edit_mode": "srt",
   "ai_edit_vision_api": "http://127.0.0.1:8085/v1",
   "ai_edit_vision_model": "qwen4-35b-a3b-gsq-rco-iq3-xxs",
   "ai_edit_vision_batch": 9,
   "ai_edit_target_sec": 0.0,
   "ai_edit_target_over_sec": 60.0,
-  "ai_edit_target_speakers": "",
-  "ai_edit_srt": "",
-  "ai_edit_skip_intro_sec": 0.0,
+  "ai_edit_target_speakers": "A=3,B=10,C=2",
+  "ai_edit_srt": "D:/code/Qwen3-TTS-GGUF/output/asr/videoplayback/videoplayback.srt",
+  "ai_edit_skip_intro_sec": 129.0,
   "ai_edit_skip_outro_sec": 0.0,
   "ai_edit_auto_skip_intro": true,
   "asr_engine": "parakeet",
@@ -494,7 +616,7 @@
   "asr_api_key": "",
   "asr_model": "",
   "asr_language": "en",
-  "asr_speakers": 2,
+  "asr_speakers": 3,
   "asr_qwen_dir": "",
   "asr_parakeet_dir": "",
   "asr_diarize": true,
